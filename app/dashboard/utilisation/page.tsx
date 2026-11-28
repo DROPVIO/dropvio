@@ -1,5 +1,6 @@
 "use client";
 
+import { CATALOGUE_TAILLE_AFFICHEE, tailleCatalogueAffichee } from "@/lib/plan-limits";
 import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 import { UsageMeter } from "@/components/UsageMeter";
@@ -53,7 +54,6 @@ function SqueletteUtilisation() {
 
 export default function UtilisationDetailPage() {
   const t = useTranslations("dashboard");
-  const format = useFormatter();
   const apiErrorMessage = useApiErrorMessage();
   // Lu dans le cache client : affiché tout de suite au retour sur la page.
   const lecture = useDonneesClient<UsageData>(URL_DONNEES.usage, () => lireJson<UsageData>(URL_DONNEES.usage));
@@ -145,10 +145,10 @@ export default function UtilisationDetailPage() {
                 </div>
                 <p className="text-xs font-semibold shrink-0">
                   {usage.catalogue.max === null ? (
-                    <span className="text-[var(--success-text)]">{t("utilisation.catalogueFull")}</span>
+                    <span className="text-[var(--success-text)]">{t("utilisation.catalogueFull", { taille: CATALOGUE_TAILLE_AFFICHEE })}</span>
                   ) : (
                     <span className="text-[var(--text-muted)]">
-                      {t("utilisation.catalogueLimited", { max: format.number(usage.catalogue.max) })}
+                      {t("utilisation.catalogueLimited", { max: tailleCatalogueAffichee(usage.catalogue.max) })}
                     </span>
                   )}
                 </p>
