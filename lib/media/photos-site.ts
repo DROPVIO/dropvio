@@ -14,10 +14,13 @@ export type SourcePhotosSite = (typeof SOURCES_PHOTOS_SITE)[number];
 
 export const SOURCE_PHOTOS_DEFAUT: SourcePhotosSite = "produit";
 
-// Plafond : le site généré a au plus ce nombre d'emplacements d'image hors fiches produit
-// (hero, détail, mise en situation — ROLES_IMAGES_SITE). Au-delà, une photo n'aurait nulle
-// part où aller.
-export const NOMBRE_PHOTOS_SITE_MAX = ROLES_IMAGES_SITE.length;
+// Aucun plafond sur le nombre de photos : seule la limite du plan s'applique (quota d'images et
+// pauses par outil pour la génération IA, lib/media/images-site.ts etatCaseImages et
+// /api/media/generer). Le site généré a EMPLACEMENTS_IMAGES_SITE emplacements (hero, détail, mise
+// en situation) : les photos au-delà ne sont pas placées dans la page, l'interface le signale
+// (photos.horsSite / imagesOpenAI.horsSite) et les images générées restent dans la médiathèque,
+// rattachées au site.
+export const EMPLACEMENTS_IMAGES_SITE = ROLES_IMAGES_SITE.length;
 export const NOMBRE_PHOTOS_SITE_DEFAUT = 1;
 
 /** Le nombre ne concerne que les sources qui remplissent les emplacements du site. */
@@ -27,7 +30,7 @@ export function sourceAvecNombre(source: SourcePhotosSite): boolean {
 
 export function bornerNombrePhotos(nombre: number): number {
   if (!Number.isFinite(nombre)) return NOMBRE_PHOTOS_SITE_DEFAUT;
-  return Math.max(1, Math.min(NOMBRE_PHOTOS_SITE_MAX, Math.round(nombre)));
+  return Math.max(1, Math.round(nombre));
 }
 
 export function lienPhotoValide(url: string): boolean {

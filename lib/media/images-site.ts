@@ -5,14 +5,16 @@ import type { PlanOuAucun } from "@/lib/plan-limits";
 import { generationDisponible } from "./config";
 import type { MediaFormat } from "./constantes";
 
-// [NOMBRE_IMAGES_PAR_SITE À CONFIRMER] : valeur de départ 3.
+// Nombre d'images proposé par défaut (une par emplacement du site). Ce n'est pas un plafond :
+// l'utilisateur peut en demander davantage, dans la limite du quota de son plan.
 export const NOMBRE_IMAGES_PAR_SITE = 3;
 
 export const FORMAT_IMAGES_SITE: MediaFormat = "carre";
 
 // Rôle de chaque image, dans l'ordre des emplacements du site généré : le hero, puis la
 // section description (app/api/generate-site, EMPLACEMENT_IMAGE_VIDE). Au-delà, l'image va
-// seulement dans la médiathèque.
+// seulement dans la médiathèque ; ses prompts reprennent le dernier rôle (mise en situation) avec
+// une consigne de variante, pour ne pas produire plusieurs fois la même image.
 export const ROLES_IMAGES_SITE = ["hero", "detail", "situation"] as const;
 export type RoleImageSite = (typeof ROLES_IMAGES_SITE)[number];
 
@@ -46,7 +48,12 @@ export function promptsImagesSite(contenu: ContenuSite, nombre = NOMBRE_IMAGES_P
   const principal = nettoyer(contenu.produits?.find((p) => p.trim())) || titre;
   const description = nettoyer(contenu.description);
   const brief = nettoyer(contenu.brief);
-  return ROLES_IMAGES_SITE.slice(0, Math.max(0, Math.min(nombre, ROLES_IMAGES_SITE.length))).map((role) => ({
+  const total = Math.max(0, Math.floor(Number.isFinite(nombre) ? nombre : 0));
+  return Array.from({ length: total }, (_, i) => {
+    const role = ROLES_IMAGES_SITE[Math.min(i, ROLES_IMAGES_SITE.length - 1)];
+    const variante = i >= ROLES_IMAGES_SITE.length ? i - ROLES_IMAGES_SITE.length + 2 : 0;
+    return { role, variante };
+  }).map(({ role, variante }) => ({
     role,
     prompt: [
       `Professional e-commerce photo for the website "${titre}".`,
@@ -54,6 +61,7 @@ export function promptsImagesSite(contenu: ContenuSite, nombre = NOMBRE_IMAGES_P
       description ? `Product description: ${description}` : "",
       brief ? `Site brief: ${brief}` : "",
       CONSIGNE_ROLE[role],
+      variante ? `Variation ${variante}: a different angle, setting and composition from the other images.` : "",
       "Clean studio lighting, sharp focus, no text, no logo, no watermark.",
     ]
       .filter(Boolean)

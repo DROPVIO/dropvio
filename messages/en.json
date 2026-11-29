@@ -763,8 +763,6 @@
       "marge50": "Margin 50%+",
       "marge70": "Margin 70%+",
       "advanced": "Advanced filters",
-      "ordersMinLabel": "Minimum order volume",
-      "ordersMinPlaceholder": "e.g. 200",
       "noteMinLabel": "Minimum rating",
       "noteAll": "All",
       "sweetSpot": "Saturation sweet spot",
@@ -817,7 +815,10 @@
       "labelPrice": "Price",
       "labelMarge": "Margin",
       "clearAll": "Clear filters",
-      "activeFilters": "{count, plural, one {# active filter} other {# active filters}}"
+      "activeFilters": "{count, plural, one {# active filter} other {# active filters}}",
+      "cardAddCatalogue": "Add to catalog",
+      "cardAddedCatalogue": "Added",
+      "cardAddCatalogueError": "Couldn't add this product to the catalog. Please try again."
     },
     "calculateur": {
       "title": "Margin calculator",
@@ -1557,7 +1558,9 @@
     "retractation_invalide": "Please check the form fields.",
     "abonnement_manuel": "Your access was granted manually: there is no subscription to cancel.",
     "renonciation_invalide": "Check the account identifier and the subscription date.",
-    "renonciation_hors_delai": "No subscription started less than 14 days ago on this account."
+    "renonciation_hors_delai": "No subscription started less than 14 days ago on this account.",
+    "catalogue_migration_requise": "The personal catalog isn't available yet. Please try again in a few minutes.",
+    "catalogue_hors_plan": "This product isn't part of your plan's catalog."
   },
   "siteBuilder": {
     "boutique": {
@@ -2224,7 +2227,6 @@
         "titre": "Site photos",
         "source": "Photo source",
         "nombre": "Number",
-        "max": "(max {max})",
         "sources": {
           "produit": "Product photos",
           "mediatheque": "My media library (or file upload)",

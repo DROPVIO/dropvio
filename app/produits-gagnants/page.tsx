@@ -3,12 +3,12 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { commandesMinFiltre } from "@/lib/catalogue-commandes";
 import { useTranslations } from "next-intl";
 import { slugify } from "@/lib/slugify";
 import ProduitsSuggeres from "@/components/ProduitsSuggeres";
 import { NICHES as NICHES_CATALOGUE, nicheI18nKey, nicheLabel } from "@/lib/niches";
 import { useApiErrorMessage } from "@/lib/use-api-error";
+import { ToastHost, useToast } from "@/components/Toast";
 
 // L'entrée "all" est propre à cette page ; les autres viennent de lib/niches, dont le
 // libellé/description français ne sert que de repli — l'affichage passe par le namespace
@@ -41,7 +41,11 @@ type Produit = {
   commission: string;
   lienAliExpress: string;
   niche: string;
+  /** Déjà dans le catalogue de l'utilisateur (renvoyé par /api/aliexpress/products). */
+  dansCatalogue?: boolean;
 };
+
+type EtatAjoutCatalogue = "envoi" | "ajoute";
 
 // Envoyé explicitement (plutôt que de changer DEFAULT_LIMIT dans la route, partagée avec
 // tout futur appelant) pour que ce réglage reste local à cette page — vérifié : /api/
@@ -64,8 +68,6 @@ export default function ProduitsGagnants() {
   const [erreur, setErreur] = useState<string | null>(null);
 
   // Bloc 1 — filtres avancés
-  // Vide par défaut : aucun plancher, tout le catalogue est affiché.
-  const [commandesMin, setCommandesMin] = useState<string>("");
   const [noteMin, setNoteMin] = useState<number>(0);
 
   // Pagination
@@ -94,8 +96,6 @@ export default function ProduitsGagnants() {
       else if (filtresPrix === "20-50") { params.set("priceMin", "20"); params.set("priceMax", "50"); }
       else if (filtresPrix === "50+") params.set("priceMin", "50");
 
-      const minCommandes = commandesMinFiltre(commandesMin);
-      if (minCommandes !== null) params.set("commandesMin", String(minCommandes));
       if (noteMin > 0) params.set("noteMin", String(noteMin));
       if (filtreMarge > 0) params.set("margeMin", String(filtreMarge));
       params.set("page", String(page));
@@ -122,7 +122,7 @@ export default function ProduitsGagnants() {
       if (chargementEnCoursRef.current === controller) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nicheActive, filtresPrix, filtreMarge, commandesMin, noteMin, page]);
+  }, [nicheActive, filtresPrix, filtreMarge, noteMin, page]);
 
   useEffect(() => {
     // Défère l'appel (donc ses setState internes) hors du corps synchrone de
@@ -161,7 +161,6 @@ export default function ProduitsGagnants() {
   // Styles partagés de la carte de filtres. Accent orange conservé pour la niche Halloween.
   const libelleChamp = "text-xs font-medium text-[var(--text-muted)]";
   const champ = "h-[38px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sunken)] px-3 text-[13.5px] text-[var(--text-primary)]";
-  const sansFleches = "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
   const segments = "flex h-[38px] items-center rounded-lg bg-[var(--surface-2)] p-0.5";
   const segment = (actif: boolean) =>
     `h-full whitespace-nowrap rounded-md px-3 text-[13px] font-medium transition-colors ${
@@ -170,14 +169,40 @@ export default function ProduitsGagnants() {
         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
     }`;
 
-  const nbFiltresActifs = [nicheActive !== "all", filtresPrix !== "tous", filtreMarge > 0, commandesMinFiltre(commandesMin) !== null, noteMin > 0].filter(Boolean).length;
+  const nbFiltresActifs = [nicheActive !== "all", filtresPrix !== "tous", filtreMarge > 0, noteMin > 0].filter(Boolean).length;
   const effacerFiltres = () => {
     setNicheActive("all");
     setFiltresPrix("tous");
     setFiltreMarge(0);
-    setCommandesMin("");
     setNoteMin(0);
     setPage(1);
+  };
+
+  // Bloc 3 bis — Ajouter au catalogue personnel (POST /api/catalogue). Optimiste : le bouton
+  // passe à « Ajouté » dès le clic ; si l'envoi échoue, il revient et un message l'explique.
+  const { toast, echec, fermer } = useToast();
+  const [ajoutsCatalogue, setAjoutsCatalogue] = useState<Record<string, EtatAjoutCatalogue>>({});
+  const ajouterAuCatalogue = async (produit: Produit) => {
+    if (produit.dansCatalogue || ajoutsCatalogue[produit.id]) return;
+    setAjoutsCatalogue((prev) => ({ ...prev, [produit.id]: "ajoute" }));
+    try {
+      const res = await fetch("/api/catalogue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ produitId: produit.id }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        throw Object.assign(new Error("ajout"), { json });
+      }
+    } catch (err) {
+      setAjoutsCatalogue((prev) => {
+        const suivant = { ...prev };
+        delete suivant[produit.id];
+        return suivant;
+      });
+      echec(apiErrorMessage((err as { json?: unknown }).json ?? { code: "network" }, t("cardAddCatalogueError")));
+    }
   };
 
   // Bloc 4 — Ajouter à une boutique
@@ -314,23 +339,6 @@ export default function ProduitsGagnants() {
             <p className="text-[13px] font-semibold text-[var(--text-primary)]">{t("advanced")}</p>
 
             <div className="grid gap-5 md:grid-cols-2">
-              {/* Commandes minimum */}
-              <label className="flex flex-col gap-1.5">
-                <span className={libelleChamp}>{t("ordersMinLabel")}</span>
-                <span className={`${champ} flex items-center gap-2 focus-within:border-[var(--accent)]`}>
-                  <input
-                    type="number"
-                    min={1}
-                    placeholder={t("ordersMinPlaceholder")}
-                    value={commandesMin}
-                    onChange={(e) => { setCommandesMin(e.target.value); setPage(1); }}
-                    onBlur={() => setCommandesMin(String(commandesMinFiltre(commandesMin) ?? ""))}
-                    className={`${sansFleches} min-w-0 flex-1 bg-transparent text-[var(--text-primary)] outline-none placeholder:text-[var(--text-faint)]`}
-                  />
-                  <span className="shrink-0 text-xs text-[var(--text-faint)]">{t("ordersUnit")}</span>
-                </span>
-              </label>
-
               {/* Note minimum */}
               <label className="flex flex-col gap-1.5">
                 <span className="flex items-center justify-between">
@@ -411,6 +419,8 @@ export default function ProduitsGagnants() {
                       croissancePct={croissance[p.id]}
                       isHalloweenNiche={isHalloweenNiche}
                       onAjouterBoutique={() => setAjouterBoutiqueProduit(p)}
+                      ajouteAuCatalogue={Boolean(p.dansCatalogue) || ajoutsCatalogue[p.id] === "ajoute"}
+                      onAjouterCatalogue={() => void ajouterAuCatalogue(p)}
                       onVoirAlternatives={() => setAlternativesProduit(p)}
                     />
                   ))}
@@ -450,6 +460,7 @@ export default function ProduitsGagnants() {
         </div>
       </div>
 
+      <ToastHost toast={toast} onClose={fermer} />
       {ajouterBoutiqueProduit && (
         <AjouterBoutiqueModal produit={ajouterBoutiqueProduit} onClose={() => setAjouterBoutiqueProduit(null)} />
       )}
@@ -471,6 +482,8 @@ function CarteProduit({
   isHalloweenNiche,
   onAjouterBoutique,
   onVoirAlternatives,
+  ajouteAuCatalogue,
+  onAjouterCatalogue,
 }: {
   produit: Produit;
   t: ProduitsT;
@@ -478,6 +491,8 @@ function CarteProduit({
   isHalloweenNiche?: boolean;
   onAjouterBoutique: () => void;
   onVoirAlternatives: () => void;
+  ajouteAuCatalogue: boolean;
+  onAjouterCatalogue: () => void;
 }) {
   const hasPrixOriginal =
     produit.prixOriginal !== undefined && produit.prixOriginal > produit.prixFournisseur;
@@ -592,6 +607,15 @@ function CarteProduit({
           >
             {t("cardCalcMarge")}
           </a>
+          <button
+            type="button"
+            onClick={onAjouterCatalogue}
+            disabled={ajouteAuCatalogue}
+            aria-pressed={ajouteAuCatalogue}
+            className="block w-full bg-violet-500/10 border border-violet-500/30 text-[var(--accent-text)] text-center py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors hover:bg-violet-500/20 disabled:cursor-default disabled:opacity-70 disabled:hover:bg-violet-500/10"
+          >
+            {ajouteAuCatalogue ? `✓ ${t("cardAddedCatalogue")}` : t("cardAddCatalogue")}
+          </button>
           <button
             onClick={onAjouterBoutique}
             className="block w-full bg-emerald-500/10 border border-emerald-500/25 text-[var(--success-text)] text-center py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors hover:bg-emerald-500/20"

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  NOMBRE_PHOTOS_SITE_MAX,
+  EMPLACEMENTS_IMAGES_SITE,
   SOURCE_PHOTOS_DEFAUT,
   bornerNombrePhotos,
   photosFournies,
@@ -17,12 +17,18 @@ describe("photos du site", () => {
     assert.equal(sourceAvecNombre(SOURCE_PHOTOS_DEFAUT), false);
   });
 
-  it("borne le nombre entre 1 et le nombre d'emplacements du site", () => {
-    assert.equal(NOMBRE_PHOTOS_SITE_MAX, 3);
+  it("au moins 1 photo, aucun plafond (plus de limite à 3)", () => {
+    assert.equal(EMPLACEMENTS_IMAGES_SITE, 3); // emplacements du site, pas une limite de photos
     assert.equal(bornerNombrePhotos(0), 1);
     assert.equal(bornerNombrePhotos(2), 2);
-    assert.equal(bornerNombrePhotos(10), 3);
+    assert.equal(bornerNombrePhotos(10), 10);
+    assert.equal(bornerNombrePhotos(250), 250);
     assert.equal(bornerNombrePhotos(Number.NaN), 1);
+  });
+
+  it("au-delà de 3, toutes les photos choisies sont gardées", () => {
+    const liens = Array.from({ length: 8 }, (_, i) => `https://a.test/${i}.jpg`);
+    assert.equal(photosFournies("liens", 8, [], liens).length, 8);
   });
 
   it("ne garde que des liens valides, sans doublon, dans la limite choisie", () => {

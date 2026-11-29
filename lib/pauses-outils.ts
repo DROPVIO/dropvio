@@ -58,8 +58,8 @@ export function planAvecPauses(plan: PlanOuAucun): plan is PlanAvecPauses {
 
 // Réglages validés. Chaque outil a son propre compteur ; le budget images du mois
 // (IMAGE_BUDGET_EUR_PAR_PLAN) reste la limite de coût, ces pauses répartissent l'usage dans le
-// temps. landing_page : 3 images par site (NOMBRE_IMAGES_PAR_SITE), soit 2 sites par période en
-// Pro et 3 en Agency.
+// temps. landing_page : 3 images par site par défaut (NOMBRE_IMAGES_PAR_SITE, pas un plafond),
+// soit 2 sites par période en Pro et 3 en Agency.
 export const PAUSES_PAR_PLAN: Record<PlanAvecPauses, Record<OutilIa, ReglagePause>> = {
   pro: {
     studio_prompt_libre: { credits_max: 5, periode_minutes: 60, pause_minutes: 60 },

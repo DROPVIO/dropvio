@@ -763,8 +763,6 @@
       "marge50": "Marge 50%+",
       "marge70": "Marge 70%+",
       "advanced": "Filtres avancés",
-      "ordersMinLabel": "Volume de commandes minimum",
-      "ordersMinPlaceholder": "ex: 200",
       "noteMinLabel": "Note minimum",
       "noteAll": "Toutes",
       "sweetSpot": "Sweet spot de saturation",
@@ -817,7 +815,10 @@
       "labelPrice": "Prix",
       "labelMarge": "Marge",
       "clearAll": "Effacer les filtres",
-      "activeFilters": "{count, plural, one {# filtre actif} other {# filtres actifs}}"
+      "activeFilters": "{count, plural, one {# filtre actif} other {# filtres actifs}}",
+      "cardAddCatalogue": "Ajouter au catalogue",
+      "cardAddedCatalogue": "Ajouté",
+      "cardAddCatalogueError": "Impossible d'ajouter ce produit au catalogue. Réessayez."
     },
     "calculateur": {
       "title": "Calculateur de marge",
@@ -1557,7 +1558,9 @@
     "retractation_invalide": "Vérifiez les champs du formulaire.",
     "abonnement_manuel": "Votre accès a été ouvert manuellement : il n'y a pas d'abonnement à résilier.",
     "renonciation_invalide": "Vérifiez l'identifiant du compte et la date de souscription.",
-    "renonciation_hors_delai": "Aucun abonnement souscrit depuis moins de 14 jours sur ce compte."
+    "renonciation_hors_delai": "Aucun abonnement souscrit depuis moins de 14 jours sur ce compte.",
+    "catalogue_migration_requise": "Le catalogue personnel n'est pas encore disponible. Réessayez dans quelques minutes.",
+    "catalogue_hors_plan": "Ce produit ne fait pas partie du catalogue de votre plan."
   },
   "siteBuilder": {
     "boutique": {
@@ -2224,7 +2227,6 @@
         "titre": "Photos du site",
         "source": "Source des photos",
         "nombre": "Nombre",
-        "max": "(max {max})",
         "sources": {
           "produit": "Photos du produit",
           "mediatheque": "Ma médiathèque (ou envoi de fichiers)",

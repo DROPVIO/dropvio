@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import { getServerUserPlanOnly } from "@/lib/supabase-server";
-import { limitesDuPlan } from "@/lib/plan-limits";
 import { apiError, reponseAbonnementRequis, erreurServeur } from "@/lib/api-errors";
+import { TABLE_CATALOGUE_UTILISATEUR, migrationCatalogueAbsente } from "@/lib/catalogue-utilisateur";
 
-// Nombre de produits du catalogue accessibles au compte connecté (carte du dashboard). Lu par le
-// serveur avec la session de l'utilisateur : le RLS de produits_dedup (migration 057) limite un
-// catalogue aux comptes abonnés. Même périmètre que la liste : tout le catalogue dédoublonné,
-// sans plancher de commandes, total plafonné à produitsMax (Pro).
+// Nombre de produits du catalogue du compte connecté (carte du dashboard) : même périmètre que la
+// liste /api/catalogue, c'est-à-dire les produits ajoutés depuis le finder (table
+// catalogue_utilisateur, migration 072). Lu avec la session de l'utilisateur (RLS : ses lignes).
 export async function GET() {
   const { supabase, user, plan } = await getServerUserPlanOnly();
   if (!user) {
@@ -14,12 +13,15 @@ export async function GET() {
   }
   if (plan === null) return reponseAbonnementRequis();
 
-  const { count, error } = await supabase.from("produits_dedup").select("id", { count: "exact", head: true });
+  const { count, error } = await supabase
+    .from(TABLE_CATALOGUE_UTILISATEUR)
+    .select("produit_id", { count: "exact", head: true })
+    .eq("user_id", user.id);
   if (error) {
+    if (migrationCatalogueAbsente(error)) {
+      return apiError("catalogue_migration_requise", 503, "Le catalogue personnel n'est pas encore disponible.");
+    }
     return erreurServeur("api/catalogue/compte", error);
   }
-
-  const max = limitesDuPlan(plan).produitsMax;
-  const total = count ?? 0;
-  return NextResponse.json({ count: max !== null ? Math.min(total, max) : total });
+  return NextResponse.json({ count: count ?? 0 });
 }

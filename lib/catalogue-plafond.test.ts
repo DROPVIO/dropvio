@@ -130,10 +130,12 @@ describe("plafond du catalogue — application côté serveur", () => {
   it("les routes du catalogue appliquent la borne", () => {
     const produits = lire("app/api/aliexpress/products/route.ts");
     assert.ok(produits.includes("lireBorneCatalogue(supabase, plan)") && produits.includes("parametresBorne(borne)"));
-    for (const chemin of ["app/api/catalogue/route.ts", "app/api/boutiques/[id]/suggestions-produits/route.ts"]) {
-      const route = lire(chemin);
-      assert.ok(route.includes("lireBorneCatalogue(supabase, plan)") && route.includes("filtreBorne(borne)"), chemin);
-    }
+    const suggestions = lire("app/api/boutiques/[id]/suggestions-produits/route.ts");
+    assert.ok(suggestions.includes("lireBorneCatalogue(supabase, plan)") && suggestions.includes("filtreBorne(borne)"));
+    // Catalogue personnel : le plafond s'applique à l'ajout d'un produit (POST), la liste ne
+    // contient que des produits déjà ajoutés dans ce plafond.
+    const catalogue = lire("app/api/catalogue/route.ts");
+    assert.ok(catalogue.includes("lireBorneCatalogue(supabase, plan)") && catalogue.includes("dansLePlafond("));
   });
 
   it("migration 070 : bornes dans les deux fonctions de rotation", () => {

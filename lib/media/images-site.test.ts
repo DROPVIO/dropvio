@@ -54,6 +54,13 @@ describe("prompts construits à partir du contenu du site", () => {
     assert.match(p.prompt, /Main product: Gourde isotherme\./);
   });
   it("nombre demandé respecté", () => assert.equal(promptsImagesSite({ titre: "x" }, 1).length, 1));
+  it("plus de 3 images : un prompt par image, variantes distinctes au-delà des 3 rôles", () => {
+    const sept = promptsImagesSite({ titre: "Lampe" }, 7);
+    assert.equal(sept.length, 7);
+    assert.deepEqual(sept.map((p) => p.role), ["hero", "detail", "situation", "situation", "situation", "situation", "situation"]);
+    assert.equal(new Set(sept.map((p) => p.prompt)).size, 7);
+    assert.match(sept[3].prompt, /Variation 2/);
+  });
 });
 
 describe("remplacement des emplacements", () => {

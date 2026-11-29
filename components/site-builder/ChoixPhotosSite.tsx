@@ -9,7 +9,6 @@ import { IMAGE_PRICE_EUR } from "@/lib/expert-pricing";
 import { generationDisponible } from "@/lib/media/config";
 import { coutImagesSite, etatCaseImages } from "@/lib/media/images-site";
 import {
-  NOMBRE_PHOTOS_SITE_MAX,
   SOURCES_PHOTOS_SITE,
   bornerNombrePhotos,
   sourceAvecNombre,
@@ -97,19 +96,19 @@ export default function ChoixPhotosSite({
         {sourceAvecNombre(source) && (
           <label className="flex items-center gap-1 text-xs text-[var(--text-muted)]">
             {t("nombre")}
-            <select
+            {/* Aucun plafond : seule la limite du plan (quota d'images) s'applique. */}
+            <input
+              type="number"
+              min={1}
+              step={1}
+              inputMode="numeric"
               value={nombre}
               onChange={(e) => {
                 const n = bornerNombrePhotos(Number(e.target.value));
                 maj({ nombre: n, choisies: choisies.slice(0, n), liens: liens.slice(0, n) });
               }}
-              className={champ}
-            >
-              {Array.from({ length: NOMBRE_PHOTOS_SITE_MAX }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>{n}</option>
-              ))}
-            </select>
-            <span className="text-[var(--text-faint)]">{t("max", { max: NOMBRE_PHOTOS_SITE_MAX })}</span>
+              className={`${champ} w-16`}
+            />
           </label>
         )}
       </div>

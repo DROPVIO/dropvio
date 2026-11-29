@@ -1,5 +1,16 @@
 # Rapport de modifications
 
+## 29 novembre — Catalogue personnel, bouton « Ajouter au catalogue », filtre de commandes retiré, photos sans limite
+
+Branche `catalogue-utilisateur-finder` (depuis `debug-perf`). Le catalogue (/produits-gagnants/catalogue, /api/catalogue, compteur du dashboard) ne liste plus la vue globale produits_dedup mais les produits ajoutés par l'utilisateur (table catalogue_utilisateur, migration **072** à appliquer). Finder : bouton « Ajouter au catalogue » → « Ajouté » (POST /api/catalogue, doublon ignoré, plafond du plan vérifié), filtre « Volume de commandes minimum » retiré. Photos d'un site : plus de plafond à 3 (client et /api/media/rattacher-site) ; seule la limite du plan (quota d'images, pauses) reste.
+
+### Décisions prises seul
+- Pas de ligne boutique_produits à l'ajout au catalogue : une ligne boutique_produits appartient à une boutique précise (prix, catégorie, limite de 200 produits par boutique) ; le finder garde son bouton « Ajouter à une boutique ».
+- Produit joint depuis la table produits (pas la vue produits_dedup) pour qu'un produit ajouté reste visible si un autre relisting devient le représentant de la vue.
+- Plafond Pro (15 000) appliqué à l'ajout, pas à la lecture de la liste.
+- Le « filtre de tri par commande » demandé est le seul filtre lié aux commandes du finder (« Volume de commandes minimum ») : aucun tri « ordre » n'existe sur la page. La route accepte toujours le paramètre (plus envoyé).
+- La « limite de 3 images par produit » est le nombre de photos d'un site produit (Site Builder) : aucune autre limite d'images par produit n'existe (galerie boutique, photos du catalogue, images IA par produit). Au-delà des 3 emplacements du site, les photos restent dans la médiathèque, rattachées au site (message existant).
+
 ## 25 novembre — Vitesse perçue : squelettes, progression, mise à jour optimiste, préchargement
 
 Branche `chargement-pages` (depuis `survol-sidebar`). Seuils (lib/chargement.ts) : 0–1 s rien (contenu en cache affiché, sinon écran précédent) ; 1–10 s squelette pulsé aux dimensions du contenu ; au-delà, barre de progression + temps restant ou « encore quelques secondes », mise à jour toutes les 500 ms. Pages : Mes sites, Utilisation, Quota, Ventes, emplacements de graphiques du tableau de bord et du calculateur, écran de génération du Site Builder. Création de site : avancement réel écrit par la route (étape, caractères reçus de l'IA) dans la table de la migration **071** (à appliquer), lu par GET /api/generate-site/progression toutes les 1,5 s. Mise à jour optimiste : suppression d'un site, statut d'une vente (favori et format l'étaient déjà). Préchargement : prefetch complet des liens de la barre latérale + données de la page au survol/focus ; cache client des données (60 s sans relecture, puis relecture en arrière-plan), vidé à la déconnexion.

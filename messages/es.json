@@ -763,8 +763,6 @@
       "marge50": "Margen 50%+",
       "marge70": "Margen 70%+",
       "advanced": "Filtros avanzados",
-      "ordersMinLabel": "Volumen mínimo de pedidos",
-      "ordersMinPlaceholder": "ej.: 200",
       "noteMinLabel": "Valoración mínima",
       "noteAll": "Todas",
       "sweetSpot": "Punto óptimo de saturación",
@@ -817,7 +815,10 @@
       "labelPrice": "Precio",
       "labelMarge": "Margen",
       "clearAll": "Borrar filtros",
-      "activeFilters": "{count, plural, one {# filtro activo} other {# filtros activos}}"
+      "activeFilters": "{count, plural, one {# filtro activo} other {# filtros activos}}",
+      "cardAddCatalogue": "Añadir al catálogo",
+      "cardAddedCatalogue": "Añadido",
+      "cardAddCatalogueError": "No se pudo añadir este producto al catálogo. Inténtalo de nuevo."
     },
     "calculateur": {
       "title": "Calculadora de margen",
@@ -1557,7 +1558,9 @@
     "retractation_invalide": "Revisa los campos del formulario.",
     "abonnement_manuel": "Tu acceso se abrió manualmente: no hay ninguna suscripción que cancelar.",
     "renonciation_invalide": "Revisa el identificador de la cuenta y la fecha de contratación.",
-    "renonciation_hors_delai": "No hay ninguna suscripción contratada hace menos de 14 días en esta cuenta."
+    "renonciation_hors_delai": "No hay ninguna suscripción contratada hace menos de 14 días en esta cuenta.",
+    "catalogue_migration_requise": "El catálogo personal aún no está disponible. Inténtalo de nuevo en unos minutos.",
+    "catalogue_hors_plan": "Este producto no forma parte del catálogo de tu plan."
   },
   "siteBuilder": {
     "boutique": {
@@ -2224,7 +2227,6 @@
         "titre": "Fotos del sitio",
         "source": "Origen de las fotos",
         "nombre": "Número",
-        "max": "(máx. {max})",
         "sources": {
           "produit": "Fotos del producto",
           "mediatheque": "Mi mediateca (o subir archivos)",

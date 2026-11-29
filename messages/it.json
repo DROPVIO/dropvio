@@ -763,8 +763,6 @@
       "marge50": "Margine 50%+",
       "marge70": "Margine 70%+",
       "advanced": "Filtri avanzati",
-      "ordersMinLabel": "Volume minimo di ordini",
-      "ordersMinPlaceholder": "es.: 200",
       "noteMinLabel": "Valutazione minima",
       "noteAll": "Tutte",
       "sweetSpot": "Sweet spot di saturazione",
@@ -817,7 +815,10 @@
       "labelPrice": "Prezzo",
       "labelMarge": "Margine",
       "clearAll": "Cancella filtri",
-      "activeFilters": "{count, plural, one {# filtro attivo} other {# filtri attivi}}"
+      "activeFilters": "{count, plural, one {# filtro attivo} other {# filtri attivi}}",
+      "cardAddCatalogue": "Aggiungi al catalogo",
+      "cardAddedCatalogue": "Aggiunto",
+      "cardAddCatalogueError": "Impossibile aggiungere questo prodotto al catalogo. Riprova."
     },
     "calculateur": {
       "title": "Calcolatore di margine",
@@ -1557,7 +1558,9 @@
     "retractation_invalide": "Verifica i campi del modulo.",
     "abonnement_manuel": "Il tuo accesso è stato aperto manualmente: non c'è alcun abbonamento da disdire.",
     "renonciation_invalide": "Verifica l'identificativo dell'account e la data di sottoscrizione.",
-    "renonciation_hors_delai": "Nessun abbonamento sottoscritto da meno di 14 giorni su questo account."
+    "renonciation_hors_delai": "Nessun abbonamento sottoscritto da meno di 14 giorni su questo account.",
+    "catalogue_migration_requise": "Il catalogo personale non è ancora disponibile. Riprova tra qualche minuto.",
+    "catalogue_hors_plan": "Questo prodotto non fa parte del catalogo del tuo piano."
   },
   "siteBuilder": {
     "boutique": {
@@ -2224,7 +2227,6 @@
         "titre": "Foto del sito",
         "source": "Origine delle foto",
         "nombre": "Numero",
-        "max": "(max {max})",
         "sources": {
           "produit": "Foto del prodotto",
           "mediatheque": "La mia mediateca (o caricamento file)",

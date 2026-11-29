@@ -3,6 +3,7 @@ import { apiError, reponseAbonnementRequis, erreurServeur } from "@/lib/api-erro
 import { getServerUserPlanOnly } from "@/lib/supabase-server";
 import { limitesDuPlan } from "@/lib/plan-limits";
 import { commandesMinFiltre } from "@/lib/catalogue-commandes";
+import { produitsDejaAjoutes } from "@/lib/catalogue-utilisateur";
 import { commandesMinRepli, fonctionSansBorne, lireBorneCatalogue, parametresBorne } from "@/lib/catalogue-plafond";
 
 const DEFAULT_LIMIT = 20;
@@ -122,7 +123,11 @@ export async function GET(request: NextRequest) {
       return erreurServeur("api/aliexpress/products", error);
     }
 
-    const products = pageRes.data ?? [];
+    // État « Ajouté » du bouton « Ajouter au catalogue » : produits de cette page déjà dans le
+    // catalogue de l'utilisateur (migration 072 ; sans elle, aucun n'est marqué).
+    const lignes = (pageRes.data ?? []) as { id: string }[];
+    const ajoutes = await produitsDejaAjoutes(supabase, user.id, lignes.map((p) => p.id));
+    const products = lignes.map((p) => ({ ...p, dansCatalogue: ajoutes.has(p.id) }));
     const realTotal = Number(totalRes.data ?? 0);
     const total = produitsMax !== null ? Math.min(realTotal, produitsMax) : realTotal;
 

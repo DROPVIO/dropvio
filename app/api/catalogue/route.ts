@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUserPlanOnly } from "@/lib/supabase-server";
-import { limitesDuPlan } from "@/lib/plan-limits";
-import { filtreBorne, lireBorneCatalogue } from "@/lib/catalogue-plafond";
+import { dansLePlafond, lireBorneCatalogue } from "@/lib/catalogue-plafond";
+import { TABLE_CATALOGUE_UTILISATEUR, migrationCatalogueAbsente, produitIdValide } from "@/lib/catalogue-utilisateur";
 import { lirePhotosPrincipales } from "@/lib/catalogue-photos";
 import { apiError, reponseAbonnementRequis, erreurServeur } from "@/lib/api-errors";
 
@@ -13,8 +13,8 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-// Liste du catalogue (/produits-gagnants/catalogue). Même source que /api/aliexpress/products
-// (vue produits_dedup, même plafond produitsMax par plan). Le lien AliExpress n'est volontairement
+// Liste du catalogue (/produits-gagnants/catalogue) : les seuls produits ajoutés par l'utilisateur
+// connecté (table catalogue_utilisateur, migration 072). Le lien AliExpress n'est volontairement
 // PAS sélectionné : il n'apparaît que sur la fiche (/api/catalogue/[id]). L'image affichée est la
 // photo principale choisie par l'utilisateur (catalogue_photos) quand elle existe.
 export async function GET(request: NextRequest) {
@@ -32,40 +32,34 @@ export async function GET(request: NextRequest) {
   const from = (page - 1) * limit;
   const to = from + limit - 1;
 
-  const produitsMax = limitesDuPlan(plan).produitsMax; // null = illimité (Agency/Expert)
-  if (produitsMax !== null && from >= produitsMax) {
-    return NextResponse.json({ products: [], total: produitsMax, page, limit, totalPages: Math.max(1, Math.ceil(produitsMax / limit)), planLimited: true });
-  }
-  const cappedTo = produitsMax !== null ? Math.min(to, produitsMax - 1) : to;
-
-  // Plafond du plan (lib/catalogue-plafond.ts) : un ensemble fixe de produits, appliqué avant la
-  // recherche et le filtre de niche pour qu'aucun filtre ne fasse sortir de cet ensemble.
-  let borne;
-  try {
-    borne = await lireBorneCatalogue(supabase, plan);
-  } catch (err) {
-    return erreurServeur("api/catalogue", err);
-  }
-
+  // Catalogue personnel (migration 072) : seulement les produits que l'utilisateur a ajoutés
+  // depuis le finder, le dernier ajouté d'abord. Le produit est joint depuis la table produits
+  // (et non la vue produits_dedup) : un produit ajouté reste visible même si un autre relisting
+  // AliExpress du même nom devient le représentant de la vue. Recherche et catégorie filtrent
+  // sur le produit joint (jointure interne : les lignes sans correspondance sont écartées).
   let query = supabase
-    .from("produits_dedup")
-    .select("id, nom, image, prixVente, niche", { count: "exact" })
-    .order("commandes", { ascending: false, nullsFirst: false })
-    .order("id", { ascending: true })
-    .range(from, cappedTo);
-  if (borne) query = query.or(filtreBorne(borne));
-  if (search) query = query.ilike("nom", `%${escapeLike(search)}%`);
-  if (niche) query = query.eq("niche", niche);
+    .from(TABLE_CATALOGUE_UTILISATEUR)
+    .select("ajoute_le, produits!inner(id, nom, image, prixVente, niche)", { count: "exact" })
+    .eq("user_id", user.id)
+    .order("ajoute_le", { ascending: false })
+    .order("produit_id", { ascending: true })
+    .range(from, to);
+  if (search) query = query.ilike("produits.nom", `%${escapeLike(search)}%`);
+  if (niche) query = query.eq("produits.niche", niche);
 
   const { data, error, count } = await query;
   if (error) {
+    if (migrationCatalogueAbsente(error)) return reponseMigrationCatalogue();
     return erreurServeur("api/catalogue", error);
   }
 
-  const rows = data ?? [];
-  const realTotal = count ?? 0;
-  const total = produitsMax !== null ? Math.min(realTotal, produitsMax) : realTotal;
-  const ids = rows.map((r) => r.id as string);
+  type ProduitJoint = { id: string; nom: string; image: string | null; prixVente: number | null; niche: string | null };
+  const rows = (data ?? [])
+    .map((ligne) => (ligne as unknown as { produits: ProduitJoint | ProduitJoint[] | null }).produits)
+    .map((p) => (Array.isArray(p) ? p[0] : p))
+    .filter((p): p is ProduitJoint => Boolean(p));
+  const total = count ?? 0;
+  const ids = rows.map((r) => r.id);
 
   // Boutiques de l'utilisateur qui contiennent ces produits. Filtre explicite sur SES boutiques :
   // boutique_produits a aussi une policy select_public (boutiques publiques des autres).
@@ -108,6 +102,52 @@ export async function GET(request: NextRequest) {
     page,
     limit,
     totalPages: Math.max(1, Math.ceil(total / limit)),
-    planLimited: borne !== null || (produitsMax !== null && realTotal > produitsMax),
+    // Liste personnelle : le plafond du plan s'applique à l'ajout (POST), pas à la lecture.
+    planLimited: false,
   });
+}
+
+function reponseMigrationCatalogue() {
+  return apiError("catalogue_migration_requise", 503, "Le catalogue personnel n'est pas encore disponible.");
+}
+
+// Ajout d'un produit du finder au catalogue de l'utilisateur (bouton « Ajouter au catalogue »).
+// Le produit doit exister et faire partie du catalogue accessible au plan (Pro : 15 000 premiers
+// produits, lib/catalogue-plafond.ts). Un produit déjà ajouté n'est pas dupliqué (clé primaire
+// user_id + produit_id, insertion ignorée) : la réponse est la même, « ajouté ».
+export async function POST(request: NextRequest) {
+  const { supabase, user, plan } = await getServerUserPlanOnly();
+  if (!user) return apiError("auth_required", 401, "Connectez-vous pour ajouter un produit au catalogue.");
+  if (plan === null) return reponseAbonnementRequis();
+
+  const corps = await request.json().catch(() => null);
+  const produitId = produitIdValide(corps?.produitId);
+  if (!produitId) return apiError("invalid_request", 400, "Requête invalide.");
+
+  const { data: produit, error: erreurProduit } = await supabase
+    .from("produits")
+    .select("id, commandes")
+    .eq("id", produitId)
+    .maybeSingle();
+  if (erreurProduit) return erreurServeur("api/catalogue POST", erreurProduit);
+  if (!produit) return apiError("not_found", 404, "Produit introuvable.");
+
+  let borne;
+  try {
+    borne = await lireBorneCatalogue(supabase, plan);
+  } catch (err) {
+    return erreurServeur("api/catalogue POST", err);
+  }
+  if (!dansLePlafond({ id: produit.id as string, commandes: (produit.commandes as number | null) ?? null }, borne)) {
+    return apiError("catalogue_hors_plan", 403, "Ce produit ne fait pas partie du catalogue de votre plan.");
+  }
+
+  const { error } = await supabase
+    .from(TABLE_CATALOGUE_UTILISATEUR)
+    .upsert({ user_id: user.id, produit_id: produitId }, { onConflict: "user_id,produit_id", ignoreDuplicates: true });
+  if (error) {
+    if (migrationCatalogueAbsente(error)) return reponseMigrationCatalogue();
+    return erreurServeur("api/catalogue POST", error);
+  }
+  return NextResponse.json({ ajoute: true, produitId });
 }
