@@ -62,6 +62,8 @@ export async function GET() {
 }
 
 
+const UUID_CLE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export async function POST(request: NextRequest) {
   const { supabase, user } = await getServerUserAndPlan();
 
@@ -84,7 +86,21 @@ export async function POST(request: NextRequest) {
     couleur_accent,
     format_export,
     pages,
+    cle_creation,
   } = await request.json();
+
+  // Clé de création (identifiant de suivi du Site Builder, migration 073) : un enregistrement
+  // relancé après une coupure renvoie le site déjà enregistré au lieu d'en créer un second.
+  const cle = typeof cle_creation === "string" && UUID_CLE.test(cle_creation) ? cle_creation.toLowerCase() : null;
+  if (cle) {
+    const { data: existant, error: erreurCle } = await supabase
+      .from("sites_generes")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("cle_creation", cle)
+      .maybeSingle();
+    if (!erreurCle && existant) return NextResponse.json({ id: existant.id, existant: true }, { status: 200 });
+  }
 
   if (!nom_produit || !html_content) {
     return NextResponse.json(
@@ -143,6 +159,7 @@ export async function POST(request: NextRequest) {
     // pages : site multi-pages (voir 040_sites_generes_pages.sql) — ignoré s'il n'a pas la
     // forme attendue, html_content restant de toute façon la page d'accueil.
     ...(pagesValides(pages) && { pages }),
+    ...(cle && { cle_creation: cle }),
   };
 
   let { data, error } = await supabase.from("sites_generes").insert(payload).select("id").single();
@@ -153,6 +170,7 @@ export async function POST(request: NextRequest) {
   // secondaires est acceptable, perdre le site généré ne l'est pas. Un 42703 qui persiste
   // vient alors d'une autre migration manquante (032) et remonte tel quel.
   const COLONNES_OPTIONNELLES: [string, string][] = [
+    ["cle_creation", "073_creation_site_reprise.sql"],
     ["pages", "040_sites_generes_pages.sql"],
     ["format_export", "039_sites_generes_format_export.sql"],
   ];
@@ -165,6 +183,12 @@ export async function POST(request: NextRequest) {
     ({ data, error } = await supabase.from("sites_generes").insert(payload).select("id").single());
   }
 
+  // Deux enregistrements simultanés de la même création : l'index unique (user_id, cle_creation)
+  // refuse le second, qui renvoie alors le site du premier.
+  if (error?.code === "23505" && cle) {
+    const { data: existant } = await supabase.from("sites_generes").select("id").eq("user_id", user.id).eq("cle_creation", cle).maybeSingle();
+    if (existant) return NextResponse.json({ id: existant.id, existant: true }, { status: 200 });
+  }
   if (error || !data) {
     return erreurServeur("api/sites-generes", error);
   }

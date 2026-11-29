@@ -52,7 +52,9 @@ describe("mention IA — sites générés (pied de page)", () => {
 
   it("appliquée par la génération et la modification de site", () => {
     const generation = lire("app/api/generate-site/route.ts");
-    assert.equal(generation.match(/siteAvecMentionIa\(/g)?.length, 3);
+    // Une seule réponse commune aux deux modes, mention réservée aux sites écrits par l'IA.
+    assert.equal(generation.match(/siteAvecMentionIa\(/g)?.length, 1);
+    assert.ok(generation.includes("parIa ? siteAvecMentionIa(contenu, o.ctx.t.mentionIa) : contenu"));
     assert.ok(lire("app/api/modifier-site/route.ts").includes("avecMentionIaSite(html, textesSite.mentionIa)"));
   });
 });

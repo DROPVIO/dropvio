@@ -8,6 +8,7 @@
 // Shopify), window.DV_SELECTION (aperçu du Site Builder) ou ?p= dans l'adresse.
 //
 // Les éléments à remplir portent un attribut data-dv : voir ATTRIBUTS_PRODUIT / ATTRIBUTS_COMMANDE.
+import { avecTentatives, estErreurTransitoire } from "@/lib/creation-site/fiabilite";
 import type Anthropic from "@anthropic-ai/sdk";
 import { escapeHtml } from "@/lib/site-templates";
 import { tokensEstimes, type SuiviBudgetIa } from "@/lib/ai-budget";
@@ -349,7 +350,10 @@ export async function genererGabarits(
   modele: string,
   ctx: SiteCtx,
   coquille: string,
-  suivi: SuiviBudgetIa
+  suivi: SuiviBudgetIa,
+  // Création de site : budget de temps (signal) et nouvelles tentatives sur erreur transitoire.
+  // Délai écoulé ou échec : gabarits par défaut, jamais d'erreur.
+  options: { signal?: AbortSignal; tentatives?: number } = {}
 ): Promise<GabaritsPages> {
   const styles = (coquille.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []).join("\n").slice(0, 40_000);
   const corps = coquille.slice(coquille.search(/<body\b/i)).replace(/<script\b[\s\S]*?<\/script>/gi, "").slice(0, 14_000);
@@ -368,14 +372,21 @@ DÉBUT DE L'ACCUEIL :
 ${corps}`;
   try {
     await suivi.verifier(suivi.estimer(tokensEstimes(consigne), MAX_TOKENS_GABARITS));
-    const message = await client.messages
-      .stream({
-        model: modele,
-        max_tokens: MAX_TOKENS_GABARITS,
-        output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA_GABARITS } },
-        messages: [{ role: "user", content: consigne }],
-      })
-      .finalMessage();
+    const message = await avecTentatives(
+      () =>
+        client.messages
+          .stream(
+            {
+              model: modele,
+              max_tokens: MAX_TOKENS_GABARITS,
+              output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA_GABARITS } },
+              messages: [{ role: "user", content: consigne }],
+            },
+            { signal: options.signal }
+          )
+          .finalMessage(),
+      { tentatives: options.tentatives ?? 2, estTransitoire: (err) => !options.signal?.aborted && estErreurTransitoire(err) }
+    );
     suivi.ajouter(message.model, message.usage);
     const texte = message.content.find((b) => b.type === "text");
     const gabarits = gabaritsValides(texte && texte.type === "text" ? JSON.parse(texte.text) : null);

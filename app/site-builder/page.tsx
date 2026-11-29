@@ -3,6 +3,8 @@
 import MentionIa from "@/components/MentionIa";
 import ProgressionCreation from "@/components/site-builder/ProgressionCreation";
 import { invaliderCache } from "@/lib/cache-client";
+import { creerAvecReprise, fetchFiable, type EtatDistant } from "@/lib/creation-site/client";
+import { DELAI_MAX_GROUPE_MS, DELAI_MAX_SITE_MS } from "@/lib/creation-site/budgets";
 import { URL_DONNEES } from "@/lib/donnees-pages";
 
 import { useState, useEffect, useRef, Suspense } from "react";
@@ -128,6 +130,16 @@ function SiteBuilderContent() {
   const [imageUrl, setImageUrl] = useState(searchParams.get("image") ?? "");
   const [reformulatingNom, setReformulatingNom] = useState(false);
   const [suiviGeneration, setSuiviGeneration] = useState<string | null>(null);
+  // Création interrompue sans résultat dans le délai : identifiant à reprendre (même demande).
+  const [creationAReprendre, setCreationAReprendre] = useState<string | null>(null);
+  // Site obtenu par un repli (modèle de secours, page terminée automatiquement, site de secours).
+  const [statutCreation, setStatutCreation] = useState<"secours" | "repare" | "gabarit" | null>(null);
+  // Création enregistrée dans l'onglet (sessionStorage) : reprise possible après un rechargement.
+  const [repriseStockee, setRepriseStockee] = useState<CreationStockee | null>(null);
+  useEffect(() => {
+    const stockee = lireCreationStockee();
+    if (stockee) queueMicrotask(() => setRepriseStockee(stockee));
+  }, []);
   const [generatingDescription, setGeneratingDescription] = useState(false);
   const [texteIaError, setTexteIaError] = useState<string | null>(null);
   // Nom ou description rempli par l'IA : mention « Contenu généré par IA » sous le champ.
@@ -504,22 +516,29 @@ function SiteBuilderContent() {
     }
   }
 
-  async function handleGenerate(withAutoMode = false) {
+  async function handleGenerate(withAutoMode = false, reprise?: { suiviId: string; stockee?: CreationStockee }) {
     // Mode boutique (plusieurs produits) : style="auto" (Claude choisit librement toute la
     // palette) n'est pas supporté côté API pour ce mode — voir handleGenerateBoutique,
     // app/api/generate-site/route.ts — la grille injectée doit connaître la couleur d'accent
     // à l'avance. On résout donc toujours une palette concrète ici aussi.
-    if (promptSite.trim().length < PROMPT_MIN_CARACTERES) return;
-    if (boutiqueDraft) {
-      if (boutiqueDraft.produits.length === 0) return;
-    } else if (!productName.trim() || !description.trim()) {
-      return;
+    const stockee = reprise?.stockee;
+    if (!stockee) {
+      if (promptSite.trim().length < PROMPT_MIN_CARACTERES) return;
+      if (boutiqueDraft) {
+        if (boutiqueDraft.produits.length === 0) return;
+      } else if (!productName.trim() || !description.trim()) {
+        return;
+      }
     }
     const isAuto = !boutiqueDraft && (withAutoMode || autoMode);
     // Identifiant de suivi : la route écrit l'avancement réel sous cet id, l'écran de
-    // génération l'interroge (components/site-builder/ProgressionCreation.tsx).
-    const suiviId = crypto.randomUUID();
+    // génération l'interroge (components/site-builder/ProgressionCreation.tsx). Une reprise
+    // garde le même identifiant : le serveur renvoie le site déjà créé ou reprend la page.
+    const suiviId = reprise?.suiviId ?? crypto.randomUUID();
     setSuiviGeneration(suiviId);
+    setCreationAReprendre(null);
+    setRepriseStockee(null);
+    setStatutCreation(null);
     setStep(2);
     setError(null);
     setImagesAvertissement(null);
@@ -528,14 +547,16 @@ function SiteBuilderContent() {
     // valable), sinon photos de la médiathèque / liens placées dans les emplacements du site.
     const nombrePhotos = bornerNombrePhotos(photos.nombre);
     const imagesDemandees =
-      plan !== null && photos.source === "ia" && etatCaseImages(plan, imagesRestantes, nombrePhotos).active;
-    const photosAPlacer = photosFournies(photos.source, nombrePhotos, photos.choisies, photos.liens);
+      !stockee && plan !== null && photos.source === "ia" && etatCaseImages(plan, imagesRestantes, nombrePhotos).active;
+    const photosAPlacer = stockee ? [] : photosFournies(photos.source, nombrePhotos, photos.choisies, photos.liens);
     const contenu: ContenuSite = boutiqueDraft
       ? { titre: boutiqueDraft.nomBoutique, description: boutiqueDraft.descriptionBoutique, brief: promptSite.trim(), produits: boutiqueDraft.produits.map((p) => p.nom) }
       : { titre: productName, description, brief: promptSite.trim() };
     const cleImages = JSON.stringify({ contenu, nombrePhotos });
     try {
-      const payload = boutiqueDraft
+      const payload: Record<string, unknown> = stockee
+        ? stockee.payload
+        : boutiqueDraft
         ? {
             nomBoutique: boutiqueDraft.nomBoutique,
             descriptionBoutique: boutiqueDraft.descriptionBoutique,
@@ -571,13 +592,29 @@ function SiteBuilderContent() {
             prompt: promptSite.trim(),
             langue: langueSite,
           };
+      const modeGroupe = Array.isArray(payload.produits);
+      const nomSite = stockee?.nom ?? (boutiqueDraft ? boutiqueDraft.nomBoutique : productName);
+      ecrireCreationStockee({ suiviId, payload, nom: nomSite, boutiqueId: stockee?.boutiqueId ?? boutiqueId ?? null });
+      // Délai de bout en bout : 5 min (site seul) ou 10 min (groupe), moins la marge de la suite
+      // (images, enregistrement). La requête est coupée un peu après le budget du serveur ; la
+      // reprise interroge alors l'état de la création au lieu d'abandonner.
+      const delaiTotal = modeGroupe ? DELAI_MAX_GROUPE_MS - 30_000 : DELAI_MAX_SITE_MS - 15_000;
       const appelSite = async () => {
-        const res = await fetch("/api/generate-site", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, suiviId }),
+        const issue = await creerAvecReprise({
+          envoyer: async () => {
+            const res = await fetch("/api/generate-site", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ...payload, suiviId }),
+              signal: AbortSignal.timeout(delaiTotal),
+            });
+            return { ok: res.ok, status: res.status, json: await res.json().catch(() => null) };
+          },
+          lireEtat: () => lireEtatCreation(suiviId),
+          delaiMs: delaiTotal,
         });
-        return { res, json: await res.json() };
+        if (issue.type === "a_reprendre") throw new CreationAReprendre(suiviId);
+        return { res: { ok: issue.reponse.ok }, json: (issue.reponse.json ?? {}) as ReponseGeneration };
       };
       const { site, images } = imagesDemandees
         ? await genererSiteEtImages({
@@ -591,10 +628,12 @@ function SiteBuilderContent() {
       if (imagesDemandees) void lireImagesRestantes().then(setImagesRestantes);
 
       if (!site.ok || !site.valeur.res.ok) {
-        // Le site a échoué : les images déjà générées restent dans la médiathèque et seront
-        // réutilisées au prochain essai, sans nouveau décompte.
+        // Le site n'est pas encore là : les images déjà générées restent dans la médiathèque et
+        // seront réutilisées au prochain essai, sans nouveau décompte.
         if (imagesReussies.length > 0) setImagesEssai({ cle: cleImages, images });
         if (!site.ok) throw site.erreur;
+        // Refus voulu (budget du mois, prompt hors sujet, quota Expert…) : création terminée.
+        effacerCreationStockee();
         const json = site.valeur.json;
         const conservees = imagesReussies.length > 0 ? ` ${t("imagesOpenAI.conservees", { count: imagesReussies.length })}` : "";
         setError(apiErrorMessage(json, t("erreurs.generation")) + conservees);
@@ -604,6 +643,9 @@ function SiteBuilderContent() {
       }
       const json = site.valeur.json;
       setImagesEssai(null);
+      effacerCreationStockee();
+      const statut = (json.creation as { statut?: string } | undefined)?.statut;
+      setStatutCreation(statut === "secours" || statut === "repare" || statut === "gabarit" ? statut : null);
       if (imagesDemandees) {
         const remplacement = remplacerEmplacements(
           json.html,
@@ -637,23 +679,26 @@ function SiteBuilderContent() {
       // Sauvegarde non bloquante : la page générée reste utilisable même si la
       // sauvegarde dans "Mes sites" échoue (ex: limite du plan atteinte) — on
       // affiche juste un avertissement plutôt que de le cacher silencieusement.
-      fetch("/api/sites-generes", {
+      // Enregistrement réessayé (réseau, 429, 5xx) et idempotent (cle_creation = identifiant de
+      // suivi) : une nouvelle tentative ne crée jamais un second site.
+      fetchFiable("/api/sites-generes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          nom_produit: boutiqueDraft ? boutiqueDraft.nomBoutique : productName,
+          cle_creation: suiviId,
+          nom_produit: nomSite,
           html_content: finalHtml,
           // Site boutique multi-pages : html_content ne contient que l'accueil, le catalogue et
           // les collections sont dans pages (040_sites_generes_pages.sql).
           pages: pagesSiMultiples(json.pages) ?? undefined,
-          boutique_id: boutiqueId,
+          boutique_id: stockee ? stockee.boutiqueId ?? undefined : boutiqueId,
           // Envoyé pour les deux modes : contrairement aux champs de pré-remplissage, le
           // format d'export a un sens pour un site boutique comme pour un mono-produit.
           format_export: formatExport,
           // Champs de pré-remplissage pour une future régénération (voir useEffect de
           // pré-remplissage ci-dessus) — uniquement pertinents en mode mono-page, jamais
           // envoyés pour un site boutique (plusieurs produits, pas de description unique).
-          ...(!boutiqueDraft && {
+          ...(!boutiqueDraft && !stockee && {
             description,
             lien_aliexpress: aliexpressUrl.trim() || undefined,
             image_url: imageUrl.trim() || undefined,
@@ -679,7 +724,7 @@ function SiteBuilderContent() {
           invaliderCache(URL_DONNEES.sitesGeneres);
           // Images générées avec ce site : rattachées à lui dans la médiathèque (migration 050).
           if (data.id && imagesReussies.length > 0) {
-            fetch("/api/media/rattacher-site", {
+            fetchFiable("/api/media/rattacher-site", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ siteId: data.id, mediaIds: imagesReussies.map((i) => i.mediaId) }),
@@ -687,8 +732,15 @@ function SiteBuilderContent() {
           }
         })
         .catch(() => setSaveWarning(t("erreurs.sauvegardeReseau")));
-    } catch {
-      setError(apiErrorMessage({ code: "network" }));
+    } catch (err) {
+      // Aucun résultat dans le délai (coupure prolongée) : la création reste récupérable, on
+      // propose de la reprendre au lieu d'afficher une erreur.
+      if (err instanceof CreationAReprendre) {
+        setCreationAReprendre(err.suiviId);
+        setError(t("generation.aReprendre"));
+      } else {
+        setError(apiErrorMessage({ code: "network" }));
+      }
       setStep(1);
     }
   }
@@ -696,15 +748,18 @@ function SiteBuilderContent() {
   /** Une image du site : génération (réserve une image du quota), puis copie publique pour
    *  l'insérer dans le HTML. Lève une erreur au message déjà traduit. */
   async function genererImageSite(prompt: string): Promise<{ mediaId: string; url: string }> {
+    // Budget de 150 s par image (les images sont générées en parallèle du site) : au-delà, l'image
+    // est abandonnée et le site garde son emplacement libre.
     const res = await fetch("/api/media/generer", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // Outil « landing_page » des pauses par outil (lib/pauses-outils.ts).
       body: JSON.stringify({ prompt, format: FORMAT_IMAGES_SITE, outil: "landing_page" }),
+      signal: AbortSignal.timeout(150_000),
     });
     const json = await res.json().catch(() => null);
     if (!res.ok || typeof json?.id !== "string") throw new Error(apiErrorMessage(json, apiErrorMessage({ code: "media_service_indisponible" })));
-    const publication = await fetch(`/api/media/${json.id}/publier`, { method: "POST" });
+    const publication = await fetchFiable(`/api/media/${json.id}/publier`, { method: "POST" });
     const publie = await publication.json().catch(() => null);
     if (!publication.ok || typeof publie?.url !== "string") throw new Error(apiErrorMessage(publie, t("imagesOpenAI.publicationErreur")));
     return { mediaId: json.id, url: publie.url };
@@ -1055,6 +1110,27 @@ function SiteBuilderContent() {
               <div className="rounded-xl bg-[var(--danger)]/10 border border-[var(--danger)]/20 px-4 py-3 text-[var(--danger-text)] text-sm">
                 {error}
                 {quotaEpuise && <Link href="/quota" className="ml-1 underline">{tNav("itemQuota")}</Link>}
+                {creationAReprendre && (
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerate(false, { suiviId: creationAReprendre })}
+                    className="ml-2 font-semibold underline"
+                  >
+                    {t("generation.reprendre")}
+                  </button>
+                )}
+              </div>
+            )}
+            {repriseStockee && !error && (
+              <div role="status" className="rounded-xl border border-violet-500/20 bg-violet-500/10 px-4 py-3 text-sm text-[var(--accent-text)]">
+                {t("generation.repriseDisponible", { nom: repriseStockee.nom })}{" "}
+                <button
+                  type="button"
+                  onClick={() => void handleGenerate(false, { suiviId: repriseStockee.suiviId, stockee: repriseStockee })}
+                  className="font-semibold underline"
+                >
+                  {t("generation.reprendre")}
+                </button>
               </div>
             )}
             {/* Barre de saisie calée en bas de la zone (mt-auto) et collante quand la page
@@ -1111,6 +1187,27 @@ function SiteBuilderContent() {
               <div className="rounded-xl bg-[var(--danger)]/10 border border-[var(--danger)]/20 px-4 py-3 text-[var(--danger-text)] text-sm">
                 {error}
                 {quotaEpuise && <Link href="/quota" className="ml-1 underline">{tNav("itemQuota")}</Link>}
+                {creationAReprendre && (
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerate(false, { suiviId: creationAReprendre })}
+                    className="ml-2 font-semibold underline"
+                  >
+                    {t("generation.reprendre")}
+                  </button>
+                )}
+              </div>
+            )}
+            {repriseStockee && !error && (
+              <div role="status" className="rounded-xl border border-violet-500/20 bg-violet-500/10 px-4 py-3 text-sm text-[var(--accent-text)]">
+                {t("generation.repriseDisponible", { nom: repriseStockee.nom })}{" "}
+                <button
+                  type="button"
+                  onClick={() => void handleGenerate(false, { suiviId: repriseStockee.suiviId, stockee: repriseStockee })}
+                  className="font-semibold underline"
+                >
+                  {t("generation.reprendre")}
+                </button>
               </div>
             )}
 
@@ -1406,6 +1503,17 @@ function SiteBuilderContent() {
         {/* Step 3: Result */}
         {step === 3 && (
           <div className="flex flex-col gap-4">
+            {/* Site obtenu par un repli : jamais d'échec, mais l'utilisateur le sait et peut relancer. */}
+            {statutCreation && (
+              <div role="status" className="rounded-xl bg-amber-500/10 border border-amber-500/20 px-4 py-3 text-[var(--warning-text)] text-sm">
+                ℹ️ {t(`generation.statut_${statutCreation}`)}
+                {statutCreation === "gabarit" && (
+                  <button type="button" onClick={() => void handleGenerate()} className="ml-2 font-semibold underline">
+                    {t("generation.relancerIa")}
+                  </button>
+                )}
+              </div>
+            )}
             {saveWarning && (
               <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 px-4 py-3 text-[var(--warning-text)] text-sm">
                 ⚠️ {saveWarning}
@@ -1693,6 +1801,66 @@ function ChargementSiteBuilder() {
       {t("chargement")}
     </div>
   );
+}
+
+// ─── Reprise d'une création de site ─────────────────────────────────────────────────────
+
+/** Réponse de POST /api/generate-site : le site, ou un refus (code), avec l'issue de la création. */
+type ReponseGeneration = {
+  html: string;
+  pages?: { accueil?: string; [page: string]: string | undefined };
+  code?: string;
+  creation?: { statut?: string };
+  [cle: string]: unknown;
+};
+
+/** Aucun résultat dans le délai : la création reste récupérable (même identifiant de suivi). */
+class CreationAReprendre extends Error {
+  constructor(readonly suiviId: string) {
+    super("creation_a_reprendre");
+  }
+}
+
+/** Création en cours gardée dans l'onglet : après un rechargement, elle peut être reprise
+ *  (le serveur renvoie le site déjà créé ou reprend la page partielle). */
+type CreationStockee = { suiviId: string; payload: Record<string, unknown>; nom: string; boutiqueId: string | null; at: number };
+const CLE_CREATION_STOCKEE = "dropvio-creation-site";
+const REPRISE_STOCKEE_MAX_MS = 30 * 60_000;
+
+function lireCreationStockee(): CreationStockee | null {
+  try {
+    const brut = window.sessionStorage.getItem(CLE_CREATION_STOCKEE);
+    const c = brut ? (JSON.parse(brut) as CreationStockee) : null;
+    return c && typeof c.suiviId === "string" && Date.now() - c.at < REPRISE_STOCKEE_MAX_MS ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function ecrireCreationStockee(c: Omit<CreationStockee, "at">) {
+  try {
+    window.sessionStorage.setItem(CLE_CREATION_STOCKEE, JSON.stringify({ ...c, at: Date.now() }));
+  } catch {
+    // Stockage indisponible : pas de reprise après rechargement, la création continue.
+  }
+}
+
+function effacerCreationStockee() {
+  try {
+    window.sessionStorage.removeItem(CLE_CREATION_STOCKEE);
+  } catch {
+    // Rien à faire.
+  }
+}
+
+/** État d'une création, résultat compris s'il est prêt (GET /api/generate-site/progression). */
+async function lireEtatCreation(suiviId: string): Promise<EtatDistant | null> {
+  const res = await fetch(`/api/generate-site/progression?id=${encodeURIComponent(suiviId)}&resultat=1`, { cache: "no-store" });
+  if (!res.ok) return null;
+  const j = await res.json();
+  if (j?.etat !== "connu") return { statut: "inconnu", inactive: false };
+  const statut = j.statut === "terminee" || j.statut === "a_reprendre" ? j.statut : "en_cours";
+  return { statut, inactive: Boolean(j.inactive), resultat: j.resultat ?? undefined };
 }
 
 export default function SiteBuilderPage() {

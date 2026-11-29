@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { estReponseHorsSujet, HorsSujetError, MESSAGE_HORS_SUJET, SYSTEM_GENERATION_SITE } from "@/lib/cadre-createur-site";
+import { HorsSujetError, MESSAGE_HORS_SUJET, SYSTEM_GENERATION_SITE } from "@/lib/cadre-createur-site";
 import { blocAvisPrompt, validerAvis } from "@/lib/avis-produit";
 import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -8,8 +8,14 @@ import { planLabel, type PlanOuAucun, limitesDuPlan } from "@/lib/plan-limits";
 import { reponseLimiteIa, SuiviBudgetIa, tokensEstimes } from "@/lib/ai-budget";
 import { EXPERT_MODELS } from "@/lib/expert-pricing";
 import { finaliserSiteExpert, reserverSiteExpert, type ReservationSite } from "@/lib/expert-generation";
-import { SuiviProgressionSite, idSuiviValide } from "@/lib/progression-site";
+import { SuiviProgressionSite, decisionReprise, idSuiviValide, lireEtatCreation } from "@/lib/progression-site";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { appelFluxAnthropic } from "@/lib/creation-site/anthropic";
+import { BUDGET_GROUPE, BUDGET_SITE, MAX_TOKENS_SECOURS, MODELE_SECOURS } from "@/lib/creation-site/budgets";
+import { attendre, avecTentatives } from "@/lib/creation-site/fiabilite";
+import type { ModeleGeneration } from "@/lib/creation-site/generation-html";
+import { creerSiteGroupe, creerSiteSeul, type SiteCree } from "@/lib/creation-site/orchestrateur";
+import { siteSecoursBoutique, siteSecoursProduit } from "@/lib/creation-site/secours";
 import { apiError } from "@/lib/api-errors";
 import { contexteSite, langueSite, prixSite, type SiteCtx } from "@/lib/site-textes";
 import { avecRepliLangue, langueBoutique } from "@/lib/boutique-langue";
@@ -19,6 +25,7 @@ import { escapeHtml, grilleProduitsHtml, grilleStyles, prixBlock, produitsChecko
 import {
   carteProduitLien,
   contenusPagesProduit,
+  gabaritsParDefaut,
   genererGabarits,
   slugsProduits,
   STYLES_CARTES_LIEN,
@@ -102,133 +109,8 @@ function reponseQuotaExpert() {
   return NextResponse.json({ error: "Quota de sites épuisé : rachète des crédits sur /quota.", code: "expert_quota" }, { status: 403 });
 }
 
-// Plafond d'appels à Claude pour une génération : 1 appel initial + 1 relance au maximum.
-// Borne le coût du pire cas (une page qui ne converge pas) au lieu de le laisser filer sur
-// quatre appels successifs. Si la page est encore tronquée à l'issue des deux appels, la
-// génération échoue explicitement (voir HtmlTronqueError) plutôt que de rendre du HTML
-// incomplet.
-const MAX_APPELS_GENERATION = 2;
-
-/** Levée quand le HTML produit ne se termine pas par </html>.
- *
- *  Sans cette vérification, une réponse tronquée (plafond max_tokens atteint sur le dernier
- *  appel autorisé) était renvoyée telle quelle au client, qui la sauvegardait aussitôt dans
- *  « Mes sites » : page coupée en plein milieu, export Shopify silencieusement vide (le
- *  regex de lib/html-to-liquid.ts ne trouve plus </body>) et panneau de couleurs inopérant.
- *  Un échec franc est préférable à une page cassée enregistrée comme valide. */
-class HtmlTronqueError extends Error {
-  constructor(longueur: number) {
-    super(`HTML tronqué : la réponse ne se termine pas par </html> (${longueur} caractères).`);
-    this.name = "HtmlTronqueError";
-  }
-}
-
-type ResultatGeneration = {
-  html: string;
-  tokensEntree: number;
-  tokensSortie: number;
-  appels: number;
-};
-
-// Appelle Claude avec relance automatique si la réponse est tronquée (max_tokens) — logique
-// partagée entre le mode produit unique et le mode boutique, seul le prompt initial diffère.
-// Renvoie aussi la consommation cumulée de tokens. Le budget IA est vérifié avant CHAQUE appel
-// (la relance coûte autant que le premier appel) et chaque réponse est ajoutée au suivi, que
-// l'appelant enregistre même si la génération échoue ensuite (HTML tronqué).
-// progression : avancement réel (étape, caractères reçus) écrit pour le Site Builder, qui
-// l'interroge pendant la génération (lib/progression-site.ts). Sans effet sur la génération.
-async function generateHtmlViaClaude(
-  prompt: string,
-  suivi: SuiviBudgetIa,
-  config: ConfigGeneration,
-  progression?: SuiviProgressionSite
-): Promise<ResultatGeneration> {
-  const msgs: Anthropic.MessageParam[] = [{ role: "user", content: prompt }];
-  let texteEnvoye = prompt;
-  let html = "";
-  let tokensEntree = 0;
-  let tokensSortie = 0;
-  let appels = 0;
-
-  for (let attempt = 0; attempt < MAX_APPELS_GENERATION; attempt++) {
-    const entreeEstimee = tokensEstimes(SYSTEM_GENERATION_SITE + texteEnvoye);
-    await suivi.verifier(suivi.estimer(entreeEstimee, config.maxTokens));
-    // Durée de chaque appel, pour les logs : une génération longue se diagnostique appel par appel.
-    const debutAppel = Date.now();
-    void progression?.etape(attempt === 0 ? "redaction" : "relance", attempt + 1);
-    const stream = client.messages.stream({
-      model: config.model,
-      max_tokens: config.maxTokens,
-      output_config: { effort: EFFORT_GENERATION },
-      ...(config.thinking ? { thinking: config.thinking } : {}),
-      // Rôle et périmètre (sites uniquement) + capacités d'animation, communs aux deux modes.
-      // Identique pour tous les comptes : mis en cache, il coûte 10 % de son prix à la relecture.
-      system: [{ type: "text", text: SYSTEM_GENERATION_SITE, cache_control: { type: "ephemeral" } }],
-      messages: msgs,
-    });
-
-    let chunk = "";
-    stream.on("text", (text) => {
-      chunk += text;
-      progression?.progres(html.length + chunk.length);
-    });
-
-    const finalMessage = await stream.finalMessage();
-    suivi.ajouter(finalMessage.model, finalMessage.usage);
-    html += chunk;
-    appels += 1;
-    // output_tokens inclut les tokens de réflexion : c'est bien ce qui est facturé, donc
-    // c'est ce qu'on enregistre.
-    tokensEntree += finalMessage.usage?.input_tokens ?? 0;
-    tokensSortie += finalMessage.usage?.output_tokens ?? 0;
-
-    console.log(
-      `[generate-site] Appel ${appels}/${MAX_APPELS_GENERATION}: stop_reason=${finalMessage.stop_reason}, chunk=${chunk.length} chars, total=${html.length} chars, tokens=${finalMessage.usage?.input_tokens ?? 0}/${finalMessage.usage?.output_tokens ?? 0}, modèle=${finalMessage.model}, durée=${((Date.now() - debutAppel) / 1000).toFixed(1)} s`
-    );
-
-    if (finalMessage.stop_reason !== "max_tokens") break;
-    // Rien d'écrit avant le plafond : pas de début de page à poursuivre, on relance la même demande.
-    if (!chunk) continue;
-
-    // Réponse renvoyée telle quelle : les modèles Expert refusent un historique dont les blocs
-    // de réflexion auraient été modifiés.
-    const relance =
-      "Continue exactement là où tu t'es arrêté dans le code HTML. Reprends immédiatement au caractère suivant sans répéter ce qui précède, sans aucune explication ni balise markdown.";
-    msgs.push({ role: "assistant", content: finalMessage.content });
-    msgs.push({ role: "user", content: relance });
-    texteEnvoye += chunk + relance;
-  }
-
-  // Malgré la consigne, Claude enveloppe parfois sa réponse dans une balise markdown —
-  // même nettoyage que app/api/audit-site/html/route.ts et
-  // app/api/boutiques/[id]/generer-contenu/route.ts. Appliqué une seule fois sur le texte
-  // final concaténé (pas par chunk) : seule la toute première tentative peut porter une
-  // balise ouvrante, seule la toute dernière peut porter une balise fermante.
-  const nettoye = html.startsWith("```")
-    ? html.replace(/^```(?:html)?\n?/, "").replace(/\n?```$/, "").trim()
-    : html;
-
-  // Demande qui ne décrit pas un site : l'IA répond par le seul marqueur, rien n'est généré.
-  if (estReponseHorsSujet(nettoye)) {
-    throw new HorsSujetError();
-  }
-
-  // Vérification d'intégrité, APRÈS le nettoyage markdown (une balise ``` fermante traînante
-  // ferait échouer le test alors que le document est complet) et APRÈS la boucle de relance
-  // (un chunk intermédiaire se termine par construction au milieu du document).
-  // trimEnd() tolère le saut de ligne final, toLowerCase() tolère </HTML>.
-  if (!nettoye.trimEnd().toLowerCase().endsWith("</html>")) {
-    throw new HtmlTronqueError(nettoye.length);
-  }
-
-  return { html: nettoye, tokensEntree, tokensSortie, appels };
-}
-
-// Message rendu à l'utilisateur quand la génération n'a pas abouti à un document complet.
-// Volontairement actionnable : relancer est la seule issue utile, et la page n'est pas
-// sauvegardée, donc il n'y a rien à nettoyer côté « Mes sites ».
-const ERREUR_HTML_TRONQUE =
-  "La page générée est incomplète et n'a donc pas été enregistrée. Relance la génération — en simplifiant un peu la description si le problème persiste.";
+// Génération du HTML : lib/creation-site (chaîne de modèles avec budgets de temps, continuation
+// d'une page partielle, réparation de la fin de document, site de secours sans IA).
 
 type CategorieBoutique = { id: string; nom: string; slug: string };
 
@@ -502,7 +384,7 @@ export async function POST(request: NextRequest) {
 
   // Lu et vérifié avant le compteur de générations et le quota : une demande sans prompt
   // suffisant ne consomme rien.
-  const body = await request.json();
+  const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   if (promptUtilisateurDe(body).length < PROMPT_MIN_CARACTERES) {
     return NextResponse.json(
       {
@@ -516,7 +398,21 @@ export async function POST(request: NextRequest) {
   // déclenche un appel Claude facturé, donc même un plan avec du quota restant ne doit
   // pas pouvoir enchaîner des centaines de générations en une heure (script, compte
   // compromis...).
-  if (!(await checkRateLimit(`generate-site:${user.id}`, { max: 10, windowMs: 3_600_000 }))) {
+  // Reprise et idempotence (lib/progression-site.ts, migration 073) : une même demande (même
+  // identifiant de suivi) relancée renvoie le site déjà créé, attend une création encore active,
+  // ou reprend une création interrompue à partir de la page partielle enregistrée. Vérifié avant
+  // le compteur de générations : une reprise ne consomme pas de génération supplémentaire.
+  const admin = createSupabaseAdminClient();
+  const suiviId = idSuiviValide(body.suiviId);
+  let prefixe: string | undefined;
+  if (suiviId) {
+    const decision = decisionReprise(await lireEtatCreation(admin, user.id, suiviId).catch(() => null));
+    if (decision.action === "resultat") return NextResponse.json(decision.resultat);
+    if (decision.action === "en_cours") return NextResponse.json({ etat: "en_cours", suiviId }, { status: 202 });
+    if (decision.action === "reprendre") prefixe = decision.prefixe;
+  }
+
+  if (!prefixe && !(await checkRateLimit(`generate-site:${user.id}`, { max: 10, windowMs: 3_600_000 }))) {
     return NextResponse.json(
       { error: "Trop de générations en peu de temps. Réessayez dans quelques minutes.", code: "rate_limit" },
       { status: 429 }
@@ -530,15 +426,27 @@ export async function POST(request: NextRequest) {
   // Mode boutique (plusieurs produits, voir app/site-builder/{page.tsx,TemplateEditor.tsx})
   // — payload distingué par la présence d'un tableau produits, branché ici avant la
   // validation productName/description (propre au mode produit unique, inchangée ci-dessous).
-  // Suivi de progression (facultatif : sans suiviId valide, rien n'est écrit).
-  const progression = new SuiviProgressionSite(createSupabaseAdminClient(), user.id, idSuiviValide(body.suiviId));
-  void progression.demarrer();
+  // Suivi de progression et état de reprise (facultatif : sans suiviId valide, rien n'est écrit).
+  const progression = new SuiviProgressionSite(admin, user.id, suiviId);
+  void progression.demarrer(prefixe);
 
   if (Array.isArray(body.produits)) {
-    return handleGenerateBoutique(body, supabase, user.id, plan, progression);
+    return handleGenerateBoutique(body, supabase, user.id, plan, progression, prefixe);
   }
 
-  const { productName, description, colorPrimary, colorSecondary, colorAccent, style, imageUrl, rating, salePrice, originalPrice, corrections } = body;
+  const { productName, description, colorPrimary, colorSecondary, colorAccent, style, imageUrl, rating, salePrice, originalPrice, corrections } = body as {
+    productName?: string;
+    description?: string;
+    colorPrimary?: string;
+    colorSecondary?: string;
+    colorAccent?: string;
+    style?: string;
+    imageUrl?: string;
+    rating?: unknown;
+    salePrice?: string;
+    originalPrice?: string;
+    corrections?: unknown;
+  };
   const langue = langueSite(body.langue);
   const ctx = await contexteSite(langue);
   // Prix tels qu'affichés dans la langue du site (« 29,99 € », « €29.99 »).
@@ -597,7 +505,7 @@ export async function POST(request: NextRequest) {
     tech:       "Ton et vocabulaire TECH/FUTURISTE : innovant, précis, performance. Mots comme « haute technologie », « ingénierie », « algorithme », « nouvelle génération ». Palette sombre et néon.",
     auto:       "Choisis toi-même la palette de couleurs, le ton et le vocabulaire les plus adaptés au produit en fonction de son nom et de sa description. Justifie ton choix en 1 ligne de commentaire HTML caché (<!-- style choisi: ... -->).",
   };
-  const stylePrompt = STYLE_PROMPTS[style] ?? STYLE_PROMPTS.auto;
+  const stylePrompt = (style && STYLE_PROMPTS[style]) || STYLE_PROMPTS.auto;
 
   const socialProofData = (() => {
     const stats: string[] = [];
@@ -713,53 +621,117 @@ ${RAPPEL_PRIORITES}
 
 Réponds UNIQUEMENT avec le code HTML, sans explication ni balise markdown.`;
 
-  const admin = createSupabaseAdminClient();
   const reservation = plan === "expert" ? await reserverSiteExpert(admin, user.id) : null;
   if (plan === "expert" && !reservation) return reponseQuotaExpert();
-  let reussie = false;
 
   const suivi = new SuiviBudgetIa(supabase, user.id, plan, "site_builder", { fenetres: true, horsBudget: reservation !== null });
+  const vers = (h: string) => {
+    const pages = assemblerPagesProduit(h, ctx);
+    return pages ? { html: pages.accueil, pages } : { html: h };
+  };
+  const secours = () =>
+    vers(
+      siteSecoursProduit({
+        ctx,
+        nom: productName,
+        description,
+        imageUrl: imageUrl ?? null,
+        prixVente: salePrice ?? null,
+        prixBarre: originalPrice ?? null,
+      })
+    );
+
+  let site: SiteCree<PagesSite>;
   try {
-    const resultat = await generateHtmlViaClaude(prompt, suivi, configGeneration(reservation), progression);
-    const html = injectColorTokens(resultat.html, colorTokens);
-    // Pages légales vierges (mentions légales, CGV, confidentialité) à côté de la page : le
-    // site devient multi-pages ; html reste la page d'accueil. Page non découpable : seule.
-    const pages = assemblerPagesProduit(html, ctx);
-    // Génération réussie : les tokens réellement consommés sont décomptés du budget du mois.
-    await suivi.enregistrer();
-    reussie = true;
-    return NextResponse.json(siteAvecMentionIa(pages ? { html: pages.accueil, pages } : { html }, ctx.t.mentionIa));
+    site = await creerSiteSeul<PagesSite>({
+      ...optionsGeneration(suivi, reservation, progression),
+      prompt,
+      budgets: BUDGET_SITE,
+      prefixe,
+      libelle: "site",
+      // Pages légales vierges (mentions légales, CGV, confidentialité) à côté de la page : le
+      // site devient multi-pages ; html reste la page d'accueil. Page non découpable : seule.
+      construire: (h) => vers(injectColorTokens(h, colorTokens)),
+      secours,
+    });
   } catch (err) {
+    // Seuls les refus voulus remontent : budget IA du compte, prompt hors sujet.
+    suivi.abandonner();
+    if (reservation) await finaliserSiteExpert(admin, reservation, false, suivi.tokensReels);
     const refus = reponseLimiteIa(err);
-    if (refus) return refus;
+    if (refus) {
+      void progression.terminer(false);
+      return refus;
+    }
     if (err instanceof HorsSujetError) {
+      void progression.terminer(false);
       return NextResponse.json({ error: MESSAGE_HORS_SUJET, code: "prompt_hors_sujet" }, { status: 422 });
     }
-    // HTML incomplet : on ne renvoie PAS la page, donc le client n'a rien à sauvegarder
-    // dans « Mes sites ». 502 et non 500 : l'échec vient de la réponse du modèle, pas d'un
-    // bug local.
-    if (err instanceof HtmlTronqueError) {
-      console.error("[generate-site]", err.message);
-      return NextResponse.json({ error: ERREUR_HTML_TRONQUE, code: "generation_truncated" }, { status: 502 });
-    }
-    console.error("[generate-site] Erreur Anthropic complète :", err);
-    if (err instanceof Error) {
-      console.error("[generate-site] Message :", err.message);
-      console.error("[generate-site] Stack :", err.stack);
-    }
-    const errObj = err as Record<string, unknown>;
-    if (errObj?.status) console.error("[generate-site] HTTP status :", errObj.status);
-    if (errObj?.error)  console.error("[generate-site] Détail API :", JSON.stringify(errObj.error));
-    return NextResponse.json(
-      { error: "Erreur lors de la génération de la landing page", code: "generation_failed" },
-      { status: 500 }
-    );
-  } finally {
-    // Génération en échec : le coût est rendu (rien n'est décompté du budget du mois).
-    if (!reussie) suivi.abandonner();
-    if (reservation) await finaliserSiteExpert(admin, reservation, reussie, suivi.tokensReels);
-    void progression.terminer(reussie);
+    console.error("[generate-site] erreur inattendue, site de secours :", err);
+    site = { ...secours(), statut: "gabarit", mesures: {}, modele: null };
   }
+  return reponseSite(site, { ctx, suivi, reservation, admin, progression, suiviId });
+}
+
+/** Réglages communs de la génération fiable : appel Anthropic (consommation ajoutée au suivi du
+ *  budget IA), chaîne de modèles, contrôle du budget avant chaque appel, progression. */
+function optionsGeneration(suivi: SuiviBudgetIa, reservation: ReservationSite | null, progression: SuiviProgressionSite) {
+  return {
+    appeler: appelFluxAnthropic(client, { surUsage: (model, usage) => suivi.ajouter(model, usage) }),
+    systeme: SYSTEM_GENERATION_SITE,
+    modeles: modelesCreation(reservation),
+    surProgression: (h: string) => progression.progres(h.length, h),
+    avantAppel: (m: ModeleGeneration, texte: string) => suivi.verifier(suivi.estimer(tokensEstimes(SYSTEM_GENERATION_SITE + texte), m.maxTokens)),
+  };
+}
+
+/** Chaîne de modèles : principal (Sonnet, ou le modèle Expert choisi), puis secours. Expert :
+ *  Sonnet en premier secours (même qualité de rédaction, sans réflexion), puis Haiku. */
+function modelesCreation(reservation: ReservationSite | null): Omit<ModeleGeneration, "budgetMs">[] {
+  const principal = configGeneration(reservation);
+  const haiku = { nom: "secours", model: MODELE_SECOURS, maxTokens: MAX_TOKENS_SECOURS, effort: "medium" as const, thinking: THINKING_GENERATION };
+  const premier = { nom: "principal", model: principal.model, maxTokens: principal.maxTokens, thinking: principal.thinking, effort: EFFORT_GENERATION };
+  if (!reservation) return [premier, haiku];
+  return [premier, { nom: "secours", model: MODELE_GENERATION, maxTokens: MAX_TOKENS_GENERATION, thinking: THINKING_GENERATION, effort: EFFORT_GENERATION }, haiku];
+}
+
+/** Réponse commune aux deux modes : décompte du budget IA (site produit par l'IA) ou
+ *  remboursement (site de secours sans IA), unité Expert finalisée, état enregistré pour
+ *  l'idempotence et la reprise, puis le site. Jamais d'erreur technique renvoyée. */
+async function reponseSite(
+  site: SiteCree<PagesSite>,
+  o: {
+    ctx: SiteCtx;
+    suivi: SuiviBudgetIa;
+    reservation: ReservationSite | null;
+    admin: SupabaseClient;
+    progression: SuiviProgressionSite;
+    suiviId: string | null;
+  }
+): Promise<NextResponse> {
+  const parIa = site.statut !== "gabarit";
+  if (parIa) {
+    await avecTentatives(() => o.suivi.enregistrer(), { tentatives: 3, delaiBaseMs: 500 }).catch((err) =>
+      console.error("[generate-site] décompte du budget IA impossible :", err instanceof Error ? err.message : err)
+    );
+  } else {
+    o.suivi.abandonner();
+  }
+  if (o.reservation) {
+    await avecTentatives(() => finaliserSiteExpert(o.admin, o.reservation!, parIa, o.suivi.tokensReels), { tentatives: 3, delaiBaseMs: 500 }).catch(
+      (err) => console.error("[generate-site] finalisation Expert impossible (remboursée par le cron) :", err instanceof Error ? err.message : err)
+    );
+  }
+  const contenu = { html: site.html, ...(site.pages ? { pages: site.pages } : {}), ...(site.avertissements?.length ? { avertissements: site.avertissements } : {}) };
+  // Mention « Contenu généré par IA » : seulement pour un site écrit par l'IA, pas pour le site
+  // de secours construit à partir des gabarits.
+  const corps = {
+    ...(parIa ? siteAvecMentionIa(contenu, o.ctx.t.mentionIa) : contenu),
+    creation: { statut: site.statut, mesures: site.mesures, suiviId: o.suiviId },
+  };
+  // État enregistré pour la reprise : borné à 3 s pour ne pas retarder la réponse.
+  await Promise.race([o.progression.terminer(true, corps), attendre(3_000)]);
+  return NextResponse.json(corps);
 }
 
 // ─── Mode boutique (plusieurs produits) ────────────────────────────────────────────────
@@ -792,7 +764,8 @@ async function handleGenerateBoutique(
   supabase: SupabaseClient,
   userId: string,
   plan: PlanOuAucun,
-  progression: SuiviProgressionSite
+  progression: SuiviProgressionSite,
+  prefixe?: string
 ): Promise<NextResponse> {
   const { nomBoutique, descriptionBoutique, produits, colorPrimary, colorSecondary, colorAccent, style } = body;
   const promptUtilisateur = promptUtilisateurDe(body);
@@ -934,59 +907,56 @@ Réponds UNIQUEMENT avec le code HTML, sans explication ni balise markdown.`;
   const admin = createSupabaseAdminClient();
   const reservation = plan === "expert" ? await reserverSiteExpert(admin, userId) : null;
   if (plan === "expert" && !reservation) return reponseQuotaExpert();
-  let reussie = false;
   const config = configGeneration(reservation);
-
+  const categories = categoriesValides(body.categories);
   const suivi = new SuiviBudgetIa(supabase, userId, plan, "site_builder", { fenetres: true, horsBudget: reservation !== null });
+  const secours = () => ({ html: siteSecoursBoutique({ ctx, nomBoutique, descriptionBoutique: descriptionBoutique ?? "", produits }) });
+
+  let site: SiteCree<PagesSite>;
   try {
-    const resultat = await generateHtmlViaClaude(prompt, suivi, config, progression);
-    const htmlWithTokens = injectColorTokens(resultat.html, colorTokens);
-    const categories = categoriesValides(body.categories);
-    const { html: accueilSeul, retraits } = nettoyerCoquilleAccueil(htmlWithTokens);
-    if (retraits.length > 0) {
-      console.warn(`[generate-site] (mode boutique) coquille nettoyée avant découpage : ${retraits.join(", ")}`);
-    }
-    const avertissements = retraits.length > 0 ? { avertissements: retraits } : {};
-
-    // html = l'accueil (sauvegardé dans html_content), pages = toutes les pages du site.
-    // Mentions légales absentes ou illisibles : page vierge.
-    // Page produit et page d'achat au design du site (deuxième appel, repli intégré).
-    void progression.etape("gabarits");
-    const gabarits = await genererGabarits(client, config.model, ctx, accueilSeul, suivi);
-    const pages = pagesBoutique(ctx, accueilSeul, produits, "var(--site-accent)", categories, gabarits, { mentionsLegales });
-    // Génération réussie (les deux appels) : tokens réellement consommés décomptés en une fois.
-    await suivi.enregistrer();
-    reussie = true;
-    if (pages) return NextResponse.json(siteAvecMentionIa({ html: pages.accueil, pages, ...avertissements }, ctx.t.mentionIa));
-
-    // Repli : coquille sans <body> ou sans <nav>, impossible à découper — site d'une seule
-    // page comme avant (grille et collections ajoutées dans la page).
-    console.warn("[generate-site] (mode boutique) coquille non découpable : site d'une seule page.");
-    const html = injectProductGrid(ctx, accueilSeul, produits, "var(--site-accent)", categories);
-    return NextResponse.json(siteAvecMentionIa({ html, ...avertissements }, ctx.t.mentionIa));
+    site = await creerSiteGroupe<PagesSite, GabaritsPages>({
+      ...optionsGeneration(suivi, reservation, progression),
+      prompt,
+      budgets: BUDGET_GROUPE,
+      prefixe,
+      libelle: "groupe",
+      // Page produit et page d'achat au design du site (deuxième appel, lancé dès que le CSS et
+      // le début de l'accueil sont écrits ; délai écoulé ou échec : gabarits par défaut).
+      genererGabarits: (coquille, signal) => {
+        void progression.etape("gabarits");
+        return genererGabarits(client, config.model, ctx, nettoyerCoquilleAccueil(coquille).html, suivi, { signal });
+      },
+      gabaritsParDefaut: () => gabaritsParDefaut(ctx),
+      construire: (h, gabarits) => {
+        const { html: accueilSeul, retraits } = nettoyerCoquilleAccueil(injectColorTokens(h, colorTokens));
+        if (retraits.length > 0) {
+          console.warn(`[generate-site] (mode boutique) coquille nettoyée avant découpage : ${retraits.join(", ")}`);
+        }
+        // html = l'accueil (sauvegardé dans html_content), pages = toutes les pages du site.
+        // Mentions légales absentes ou illisibles : page vierge.
+        const pages = pagesBoutique(ctx, accueilSeul, produits, "var(--site-accent)", categories, gabarits, { mentionsLegales });
+        if (pages) return { html: pages.accueil, pages, avertissements: retraits };
+        // Repli : coquille sans <body> ou sans <nav>, impossible à découper — site d'une seule
+        // page (grille et collections ajoutées dans la page).
+        console.warn("[generate-site] (mode boutique) coquille non découpable : site d'une seule page.");
+        return { html: injectProductGrid(ctx, accueilSeul, produits, "var(--site-accent)", categories), avertissements: retraits };
+      },
+      secours,
+    });
   } catch (err) {
+    suivi.abandonner();
+    if (reservation) await finaliserSiteExpert(admin, reservation, false, suivi.tokensReels);
     const refus = reponseLimiteIa(err);
-    if (refus) return refus;
+    if (refus) {
+      void progression.terminer(false);
+      return refus;
+    }
     if (err instanceof HorsSujetError) {
+      void progression.terminer(false);
       return NextResponse.json({ error: MESSAGE_HORS_SUJET, code: "prompt_hors_sujet" }, { status: 422 });
     }
-    if (err instanceof HtmlTronqueError) {
-      console.error("[generate-site] (mode boutique)", err.message);
-      return NextResponse.json({ error: ERREUR_HTML_TRONQUE, code: "generation_truncated" }, { status: 502 });
-    }
-    console.error("[generate-site] Erreur Anthropic complète (mode boutique) :", err);
-    if (err instanceof Error) {
-      console.error("[generate-site] Message :", err.message);
-      console.error("[generate-site] Stack :", err.stack);
-    }
-    return NextResponse.json(
-      { error: "Erreur lors de la génération du site boutique", code: "generation_failed" },
-      { status: 500 }
-    );
-  } finally {
-    // Génération en échec : le coût est rendu (rien n'est décompté du budget du mois).
-    if (!reussie) suivi.abandonner();
-    if (reservation) await finaliserSiteExpert(admin, reservation, reussie, suivi.tokensReels);
-    void progression.terminer(reussie);
+    console.error("[generate-site] (mode boutique) erreur inattendue, site de secours :", err);
+    site = { ...secours(), statut: "gabarit", mesures: {}, modele: null };
   }
+  return reponseSite(site, { ctx, suivi, reservation, admin, progression, suiviId: progression.identifiant });
 }

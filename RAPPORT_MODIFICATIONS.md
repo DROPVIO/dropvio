@@ -1,5 +1,19 @@
 # Rapport de modifications
 
+## 29 novembre — Création de site sans échec, délais de 5 min (site seul) et 10 min (groupe)
+
+Branche `catalogue-utilisateur-finder`. Génération réécrite dans lib/creation-site : chaîne de modèles avec budget de temps (principal → Haiku 5.5 → réparation de la fin de page → site de secours construit sans IA à partir des gabarits), continuation d'une page partielle au lieu de tout recommencer, veille du premier texte (appel figé), tentatives avec délai croissant, gabarits du mode boutique lancés en parallèle de la fin de la page, état de reprise et idempotence (migration **073** à appliquer), enregistrement dans « Mes sites » idempotent (cle_creation), écritures réessayées côté navigateur, reprise après coupure ou rechargement. Mesure de durée par étape journalisée ([creation-site]) et renvoyée au client (creation.mesures).
+
+Constat : le compte API Anthropic n'a plus de crédit (« credit balance is too low ») ; avant ce changement, toute création échouait (500). Désormais : site de secours en moins d'une seconde.
+
+### Décisions prises seul
+- « Groupe de sites » = site boutique (accueil, pages produit et achat, collections, pages légales, plusieurs produits) : seule création multi-pages du code.
+- Modèle de secours : claude-haiku-5-5 (plus rapide) ; Expert : Sonnet 5.5 puis Haiku. Dernier repli : gabarits déterministes de l'éditeur de templates (lib/site-templates.ts), avec les vraies données.
+- Budgets : site seul 270 s côté serveur (principal 210 s), groupe 540 s (principal 420 s, gabarits 180 s), veille du premier texte 30 s. Vitesses de référence publiques (non mesurées : pas de crédit).
+- Pas de file de traitement asynchrone : la requête dure au plus 270 / 540 s (maxDuration 800 s) ; la reprise est assurée par l'état enregistré (même identifiant de suivi), l'interrogation de l'état et la reprise de la page partielle.
+- Le prompt hors sujet et le budget IA épuisé restent des refus (messages existants) : ce ne sont pas des échecs techniques.
+- Site de secours sans mention « Contenu généré par IA » (texte non généré) ; budget IA rendu et unité Expert remboursée dans ce cas.
+
 ## 29 novembre (suite) — Import AliExpress de n'importe quel produit ; message « pas encore disponible » retiré
 
 Branche `catalogue-utilisateur-finder`. Migration 072 appliquée : le message « Le catalogue personnel n'est pas encore disponible » et sa détection sont retirés (code catalogue_migration_requise supprimé). L'ajout au catalogue est extrait dans lib/catalogue-utilisateur.ts (ajouterAuCatalogue) et testé (ajout, doublon ignoré, produit inconnu, hors plafond). Import d'un lien AliExpress (lib/import-aliexpress.ts) : produit en base réutilisé sans appel à l'API ; sinon API Affiliate (productdetail.get, EUR, français) puis enregistrement dans produits ; sinon repli manuel avec message clair.

@@ -58,8 +58,8 @@ describe("création de site — progression en temps réel", () => {
 
   it("la route écrit l'avancement pendant la génération, sans bloquer", () => {
     const route = lire("app/api/generate-site/route.ts");
-    assert.ok(route.includes("progression?.progres(html.length + chunk.length)"));
-    assert.equal(route.match(/void progression\.terminer\(reussie\)/g)?.length, 2);
+    assert.ok(route.includes("surProgression: (h: string) => progression.progres(h.length, h)"));
+    assert.ok(route.includes("o.progression.terminer(true, corps)"));
     assert.ok(lire("app/api/generate-site/progression/route.ts").includes('.eq("user_id", user.id)'));
     assert.ok(lire("supabase/migrations/071_progression_generation_site.sql").includes("enable row level security"));
   });

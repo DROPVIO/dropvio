@@ -109,7 +109,10 @@ describe("remboursement après échec", () => {
 
   it("la route de génération abandonne le coût quand la génération échoue", () => {
     const route = readFileSync(new URL("../app/api/generate-site/route.ts", import.meta.url), "utf-8");
-    assert.equal((route.match(/if \(!reussie\) suivi\.abandonner\(\);/g) ?? []).length, 2);
+    // Refus (budget, hors sujet) dans les deux modes, et site de secours sans IA (reponseSite).
+    assert.equal((route.match(/\n    suivi\.abandonner\(\);/g) ?? []).length, 2);
+    assert.ok(route.includes("o.suivi.abandonner();"));
+    assert.ok(route.includes("const parIa = site.statut !== \"gabarit\";"));
   });
 });
 

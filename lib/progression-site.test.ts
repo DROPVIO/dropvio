@@ -76,7 +76,8 @@ describe("progression de création — écriture de l'avancement réel", () => {
       await suivi.demarrer();
       await suivi.etape("redaction", 1);
       await suivi.terminer(false);
-      assert.equal(ecritures.filter((e) => e.op === "upsert").length, 1);
+      // Écriture réessayée une fois (délai croissant), puis suivi coupé : plus aucune écriture ensuite.
+      assert.equal(ecritures.filter((e) => e.op === "upsert").length, 2);
     } finally {
       console.warn = avertissement;
     }

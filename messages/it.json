@@ -2111,7 +2111,14 @@
       },
       "generation": {
         "titre": "L'IA sta generando la tua landing page…",
-        "aide": "Creazione dell'hero, dei vantaggi, della riprova sociale e del pulsante di acquisto"
+        "aide": "Creazione dell'hero, dei vantaggi, della riprova sociale e del pulsante di acquisto",
+        "aReprendre": "La creazione è stata interrotta, ma non si è perso nulla: la pagina già scritta è stata conservata.",
+        "reprendre": "Riprendi la creazione",
+        "repriseDisponible": "La creazione del sito «{nom}» non è stata completata.",
+        "statut_secours": "Sito completato dal nostro modello di riserva, più veloce, per rispettare i tempi di creazione.",
+        "statut_repare": "La fine della pagina è stata completata automaticamente per rispettare i tempi di creazione. Controlla il fondo della pagina.",
+        "statut_gabarit": "L'IA non era disponibile: il tuo sito è stato creato da un modello con le tue informazioni. Puoi modificarlo o rilanciare la generazione con l'IA.",
+        "relancerIa": "Rilancia la generazione con l'IA"
       },
       "resultat": {
         "genereePour": "Landing page generata per",

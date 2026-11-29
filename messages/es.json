@@ -2111,7 +2111,14 @@
       },
       "generation": {
         "titre": "La IA está generando tu landing page…",
-        "aide": "Creando el hero, los beneficios, la prueba social y el botón de compra"
+        "aide": "Creando el hero, los beneficios, la prueba social y el botón de compra",
+        "aReprendre": "La creación se interrumpió, pero no se ha perdido nada: la página ya escrita se ha conservado.",
+        "reprendre": "Reanudar la creación",
+        "repriseDisponible": "La creación del sitio «{nom}» no se terminó.",
+        "statut_secours": "Sitio terminado por nuestro modelo de respaldo, más rápido, para respetar el tiempo de creación.",
+        "statut_repare": "El final de la página se completó automáticamente para respetar el tiempo de creación. Revisa la parte inferior de la página.",
+        "statut_gabarit": "La IA no estaba disponible: tu sitio se ha creado a partir de una plantilla con tu información. Puedes editarlo o volver a lanzar la generación con IA.",
+        "relancerIa": "Volver a lanzar la generación con IA"
       },
       "resultat": {
         "genereePour": "Landing page generada para",

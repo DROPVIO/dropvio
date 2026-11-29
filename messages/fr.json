@@ -2111,7 +2111,14 @@
       },
       "generation": {
         "titre": "L'IA génère votre landing page…",
-        "aide": "Création du hero, des bénéfices, de la preuve sociale et du bouton d'achat"
+        "aide": "Création du hero, des bénéfices, de la preuve sociale et du bouton d'achat",
+        "aReprendre": "La création a été interrompue, mais rien n'est perdu : la page déjà écrite est conservée.",
+        "reprendre": "Reprendre la création",
+        "repriseDisponible": "La création du site « {nom} » n'a pas été terminée.",
+        "statut_secours": "Site terminé par notre modèle de secours, plus rapide, pour respecter le délai de création.",
+        "statut_repare": "La fin de la page a été complétée automatiquement pour respecter le délai de création. Vérifiez le bas de la page.",
+        "statut_gabarit": "L'IA n'était pas disponible : votre site a été créé à partir d'un modèle, avec vos informations. Vous pouvez le modifier ou relancer la génération IA.",
+        "relancerIa": "Relancer la génération IA"
       },
       "resultat": {
         "genereePour": "Landing page générée pour",
