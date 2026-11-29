@@ -1496,7 +1496,6 @@
     "export_plan": "Store HTML export is available on the Pro and Agency plans.",
     "export_render_failed": "Unable to fetch the store's rendering.",
     "aliexpress_url_invalid": "Invalid AliExpress URL. Expected format: aliexpress.com/item/XXXXXXXXXX.html",
-    "aliexpress_not_in_catalog": "Product not found in our catalog. Fill in the fields manually.",
     "aliexpress_product_not_found": "Product not found on AliExpress (removed or invalid ID).",
     "spy_store_unreachable": "Store unreachable or invalid URL.",
     "spy_not_shopify": "This site doesn't seem to be a Shopify store.",
@@ -1559,8 +1558,11 @@
     "abonnement_manuel": "Your access was granted manually: there is no subscription to cancel.",
     "renonciation_invalide": "Check the account identifier and the subscription date.",
     "renonciation_hors_delai": "No subscription started less than 14 days ago on this account.",
-    "catalogue_migration_requise": "The personal catalog isn't available yet. Please try again in a few minutes.",
-    "catalogue_hors_plan": "This product isn't part of your plan's catalog."
+    "catalogue_hors_plan": "This product isn't part of your plan's catalog.",
+    "aliexpress_lien_court": "Short AliExpress links aren't supported: open it, then paste the full address of the product page.",
+    "aliexpress_introuvable": "Product not found on AliExpress (removed, unavailable or not in the affiliate program). Fill in the fields manually.",
+    "aliexpress_quota": "The AliExpress service has reached its call limit. Try again in a few minutes or fill in the fields manually.",
+    "aliexpress_indisponible": "The AliExpress service isn't responding right now. Try again or fill in the fields manually."
   },
   "siteBuilder": {
     "boutique": {

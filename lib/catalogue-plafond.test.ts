@@ -134,8 +134,8 @@ describe("plafond du catalogue — application côté serveur", () => {
     assert.ok(suggestions.includes("lireBorneCatalogue(supabase, plan)") && suggestions.includes("filtreBorne(borne)"));
     // Catalogue personnel : le plafond s'applique à l'ajout d'un produit (POST), la liste ne
     // contient que des produits déjà ajoutés dans ce plafond.
-    const catalogue = lire("app/api/catalogue/route.ts");
-    assert.ok(catalogue.includes("lireBorneCatalogue(supabase, plan)") && catalogue.includes("dansLePlafond("));
+    assert.ok(lire("app/api/catalogue/route.ts").includes("lireBorneCatalogue(supabase, p)"));
+    assert.ok(lire("lib/catalogue-utilisateur.ts").includes("dansLePlafond("));
   });
 
   it("migration 070 : bornes dans les deux fonctions de rotation", () => {

@@ -1496,7 +1496,6 @@
     "export_plan": "La exportación HTML de la tienda está reservada a los planes Pro y Agency.",
     "export_render_failed": "No se puede obtener la vista de la tienda.",
     "aliexpress_url_invalid": "URL de AliExpress no válida. Formato esperado: aliexpress.com/item/XXXXXXXXXX.html",
-    "aliexpress_not_in_catalog": "Producto no encontrado en nuestro catálogo. Rellena los campos a mano.",
     "aliexpress_product_not_found": "Producto no encontrado en AliExpress (retirado o identificador no válido).",
     "spy_store_unreachable": "Tienda inaccesible o URL no válida.",
     "spy_not_shopify": "Este sitio no parece ser una tienda Shopify.",
@@ -1559,8 +1558,11 @@
     "abonnement_manuel": "Tu acceso se abrió manualmente: no hay ninguna suscripción que cancelar.",
     "renonciation_invalide": "Revisa el identificador de la cuenta y la fecha de contratación.",
     "renonciation_hors_delai": "No hay ninguna suscripción contratada hace menos de 14 días en esta cuenta.",
-    "catalogue_migration_requise": "El catálogo personal aún no está disponible. Inténtalo de nuevo en unos minutos.",
-    "catalogue_hors_plan": "Este producto no forma parte del catálogo de tu plan."
+    "catalogue_hors_plan": "Este producto no forma parte del catálogo de tu plan.",
+    "aliexpress_lien_court": "Los enlaces cortos de AliExpress no son compatibles: ábrelo y pega la dirección completa de la página del producto.",
+    "aliexpress_introuvable": "Producto no encontrado en AliExpress (retirado, no disponible o fuera del programa de afiliados). Rellena los campos a mano.",
+    "aliexpress_quota": "El servicio de AliExpress ha alcanzado su límite de llamadas. Inténtalo de nuevo en unos minutos o rellena los campos a mano.",
+    "aliexpress_indisponible": "El servicio de AliExpress no responde en este momento. Inténtalo de nuevo o rellena los campos a mano."
   },
   "siteBuilder": {
     "boutique": {

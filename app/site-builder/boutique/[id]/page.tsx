@@ -655,6 +655,8 @@ export default function BoutiqueBuilderDetailPage() {
       setProductName(json.nom ?? "");
       setProductDescription(json.description ?? "");
       setProductImageUrl(json.image ?? "");
+      // Galerie : les images suivantes du produit importé (API AliExpress), après la principale.
+      setProductGalerie(Array.isArray(json.images) ? (json.images as string[]).filter((u) => u && u !== json.image) : []);
       if (typeof json.prix_vente === "number") {
         setProductPrixVente(String(json.prix_vente));
       }

@@ -442,6 +442,9 @@ function SiteBuilderContent() {
         if (json.nom) setProductName(json.nom);
         if (json.description) setDescription(json.description);
         if (json.image) setImageUrl(json.image);
+        // Prix de vente suggéré (catalogue ou API AliExpress) : seulement si le champ est vide,
+        // pour ne jamais écraser un prix saisi.
+        if (typeof json.prix_vente === "number" && !salePrice.trim()) setSalePrice(String(json.prix_vente));
         // aliexpressUrl n'est plus effacé ici (contrairement à avant) : il est conservé et
         // envoyé à la sauvegarde du site (lien_aliexpress) pour être restitué lors d'une
         // future régénération — voir le useEffect de pré-remplissage plus haut.

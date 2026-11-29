@@ -1,3 +1,4 @@
+import { margeSuggeree, prixVenteSuggere } from "../lib/prix-suggere";
 import dotenv from "dotenv";
 dotenv.config({ path: ".env.local" });
 
@@ -75,10 +76,7 @@ type Product = {
 const SEED_FIELDS =
   "product_id,product_title,product_main_image_url,target_sale_price,target_sale_price_currency,original_price,commission_rate,evaluate_rate,product_detail_url,lastest_volume";
 
-const PSYCHOLOGICAL_TIERS = [
-  9.99, 14.99, 19.99, 24.99, 29.99, 39.99, 49.99, 59.99, 79.99,
-  99.99, 129.99, 149.99, 199.99, 249.99, 299.99, 399.99, 499.99,
-];
+// Paliers de prix : lib/prix-suggere.ts (partagés avec l'import d'un lien AliExpress).
 
 // DÉSACTIVÉ pour ce run (voir investigation prix CNY/EUR) : ces seuils avaient été calibrés
 // sur prixFournisseur lu depuis sale_price (devise d'origine, CNY la plupart du temps) traité
@@ -97,12 +95,7 @@ const PSYCHOLOGICAL_TIERS = [
 //   mode: 15,
 // };
 
-function calculatePrixVente(prixFournisseur: number): number {
-  const minPrice = prixFournisseur * 2;
-  const tier = PSYCHOLOGICAL_TIERS.find((t) => t >= minPrice);
-  if (tier !== undefined) return tier;
-  return Math.ceil(minPrice / 10) * 10 - 0.01;
-}
+const calculatePrixVente = prixVenteSuggere;
 
 async function fetchPage(keywords: string, niche: string, pageNo: number): Promise<Product[]> {
   const list = await queryProducts(keywords, {
@@ -118,7 +111,7 @@ async function fetchPage(keywords: string, niche: string, pageNo: number): Promi
     // commentaire sur SEED_FIELDS ci-dessus.
     const prixFournisseur = parseFloat(p.target_sale_price ?? "");
     const prixVente       = calculatePrixVente(prixFournisseur);
-    const marge           = Math.round(((prixVente - prixFournisseur) / prixVente) * 100);
+    const marge           = margeSuggeree(prixFournisseur, prixVente);
     return {
       id:             String(p.product_id),
       nom:            p.product_title,

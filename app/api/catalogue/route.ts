@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUserPlanOnly } from "@/lib/supabase-server";
-import { dansLePlafond, lireBorneCatalogue } from "@/lib/catalogue-plafond";
-import { TABLE_CATALOGUE_UTILISATEUR, migrationCatalogueAbsente, produitIdValide } from "@/lib/catalogue-utilisateur";
+import { lireBorneCatalogue } from "@/lib/catalogue-plafond";
+import { TABLE_CATALOGUE_UTILISATEUR, ajouterAuCatalogue } from "@/lib/catalogue-utilisateur";
 import { lirePhotosPrincipales } from "@/lib/catalogue-photos";
 import { apiError, reponseAbonnementRequis, erreurServeur } from "@/lib/api-errors";
 
@@ -49,7 +49,6 @@ export async function GET(request: NextRequest) {
 
   const { data, error, count } = await query;
   if (error) {
-    if (migrationCatalogueAbsente(error)) return reponseMigrationCatalogue();
     return erreurServeur("api/catalogue", error);
   }
 
@@ -107,47 +106,19 @@ export async function GET(request: NextRequest) {
   });
 }
 
-function reponseMigrationCatalogue() {
-  return apiError("catalogue_migration_requise", 503, "Le catalogue personnel n'est pas encore disponible.");
-}
-
 // Ajout d'un produit du finder au catalogue de l'utilisateur (bouton « Ajouter au catalogue »).
-// Le produit doit exister et faire partie du catalogue accessible au plan (Pro : 15 000 premiers
-// produits, lib/catalogue-plafond.ts). Un produit déjà ajouté n'est pas dupliqué (clé primaire
-// user_id + produit_id, insertion ignorée) : la réponse est la même, « ajouté ».
+// Règles dans lib/catalogue-utilisateur.ts (ajouterAuCatalogue).
 export async function POST(request: NextRequest) {
   const { supabase, user, plan } = await getServerUserPlanOnly();
   if (!user) return apiError("auth_required", 401, "Connectez-vous pour ajouter un produit au catalogue.");
   if (plan === null) return reponseAbonnementRequis();
 
-  const corps = await request.json().catch(() => null);
-  const produitId = produitIdValide(corps?.produitId);
-  if (!produitId) return apiError("invalid_request", 400, "Requête invalide.");
-
-  const { data: produit, error: erreurProduit } = await supabase
-    .from("produits")
-    .select("id, commandes")
-    .eq("id", produitId)
-    .maybeSingle();
-  if (erreurProduit) return erreurServeur("api/catalogue POST", erreurProduit);
-  if (!produit) return apiError("not_found", 404, "Produit introuvable.");
-
-  let borne;
   try {
-    borne = await lireBorneCatalogue(supabase, plan);
+    const { statut, corps } = await ajouterAuCatalogue(supabase, user.id, plan, await request.json().catch(() => null), (p) =>
+      lireBorneCatalogue(supabase, p)
+    );
+    return NextResponse.json(corps, { status: statut });
   } catch (err) {
     return erreurServeur("api/catalogue POST", err);
   }
-  if (!dansLePlafond({ id: produit.id as string, commandes: (produit.commandes as number | null) ?? null }, borne)) {
-    return apiError("catalogue_hors_plan", 403, "Ce produit ne fait pas partie du catalogue de votre plan.");
-  }
-
-  const { error } = await supabase
-    .from(TABLE_CATALOGUE_UTILISATEUR)
-    .upsert({ user_id: user.id, produit_id: produitId }, { onConflict: "user_id,produit_id", ignoreDuplicates: true });
-  if (error) {
-    if (migrationCatalogueAbsente(error)) return reponseMigrationCatalogue();
-    return erreurServeur("api/catalogue POST", error);
-  }
-  return NextResponse.json({ ajoute: true, produitId });
 }

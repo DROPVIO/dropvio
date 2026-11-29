@@ -23,7 +23,9 @@ export function generateSign(params: Record<string, string>, secret: string): st
   return crypto.createHash("md5").update(signStr).digest("hex").toUpperCase();
 }
 
-async function callApi(method: string, params: Record<string, string>): Promise<Record<string, unknown>> {
+type Recuperateur = (url: string, init?: RequestInit) => Promise<Response>;
+
+async function callApi(method: string, params: Record<string, string>, recuperer: Recuperateur = fetch): Promise<Record<string, unknown>> {
   const { appKey, appSecret } = getCredentials();
   const timestamp = new Date().toISOString().replace("T", " ").substring(0, 19);
   const allParams: Record<string, string> = {
@@ -41,7 +43,8 @@ async function callApi(method: string, params: Record<string, string>): Promise<
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join("&");
 
-  const res = await fetch(`${API_URL}?${qs}`);
+  // Délai maximal : l'import d'un lien ne doit pas rester bloqué si l'API ne répond pas.
+  const res = await recuperer(`${API_URL}?${qs}`, { signal: AbortSignal.timeout(10_000) });
   return res.json();
 }
 
@@ -73,6 +76,8 @@ export type AliExpressProduct = {
   first_level_category_name?: string;
   second_level_category_id?: number;
   second_level_category_name?: string;
+  /** Galerie : { string: [url, …] } (champ product_small_image_urls de l'API Affiliate). */
+  product_small_image_urls?: { string?: string[] } | string[];
 };
 
 type CommonOpts = {
@@ -116,7 +121,7 @@ export async function queryProducts(
 }
 
 const DEFAULT_DETAIL_FIELDS =
-  "product_id,product_title,product_main_image_url,sale_price,sale_price_currency,target_sale_price,target_sale_price_currency,evaluate_rate,lastest_volume,shop_id,shop_url,shop_name,first_level_category_id,first_level_category_name,second_level_category_id,second_level_category_name,product_detail_url,promotion_link";
+  "product_small_image_urls,original_price,commission_rate,product_id,product_title,product_main_image_url,sale_price,sale_price_currency,target_sale_price,target_sale_price_currency,evaluate_rate,lastest_volume,shop_id,shop_url,shop_name,first_level_category_id,first_level_category_name,second_level_category_id,second_level_category_name,product_detail_url,promotion_link";
 
 export async function getProductDetail(
   productId: string,
@@ -142,5 +147,53 @@ export async function getProductDetail(
     return list[0] ?? null;
   } catch {
     return null;
+  }
+}
+
+// ─── Détail d'un produit avec la raison d'un échec (import d'un lien) ─────────────────────
+
+export type ResultatDetail =
+  | { ok: true; produit: AliExpressProduct }
+  | { ok: false; raison: "introuvable" | "quota" | "api" | "configuration" };
+
+/** Codes d'erreur de la passerelle AliExpress (error_response.code) qui signalent un quota ou
+ *  une limite de fréquence d'appels. */
+const CODES_QUOTA = /limit|frequency|throttl|flow|quota/i;
+
+/** Analyse une réponse de aliexpress.affiliate.productdetail.get (séparé pour les tests). */
+export function analyserReponseDetail(data: unknown): ResultatDetail {
+  const racine = (data ?? {}) as Record<string, unknown>;
+  const erreur = racine.error_response as { code?: unknown; sub_code?: unknown; msg?: unknown } | undefined;
+  if (erreur) {
+    const texte = `${erreur.code ?? ""} ${erreur.sub_code ?? ""} ${erreur.msg ?? ""}`;
+    return { ok: false, raison: CODES_QUOTA.test(texte) ? "quota" : "api" };
+  }
+  const resp = (racine.aliexpress_affiliate_productdetail_get_response as Record<string, unknown> | undefined)
+    ?.resp_result as Record<string, unknown> | undefined;
+  if (!resp) return { ok: false, raison: "api" };
+  // resp_code ≠ 200 (ex. 405) : produit inexistant, retiré, ou hors programme d'affiliation.
+  if (Number(resp.resp_code) !== 200) return { ok: false, raison: "introuvable" };
+  const liste =
+    (((resp.result as Record<string, unknown> | undefined)?.products as Record<string, unknown> | undefined)?.product as
+      | AliExpressProduct[]
+      | undefined) ?? [];
+  const produit = liste[0];
+  return produit?.product_id && produit.product_title ? { ok: true, produit } : { ok: false, raison: "introuvable" };
+}
+
+/** Détail d'un produit par son ID, en EUR et en français, avec la raison d'un échec. */
+export async function lireDetailProduit(productId: string, recuperer: Recuperateur = fetch): Promise<ResultatDetail> {
+  const params: Record<string, string> = {
+    product_ids: productId,
+    tracking_id: "default",
+    fields: DEFAULT_DETAIL_FIELDS,
+    target_currency: "EUR",
+    target_language: "FR",
+  };
+  try {
+    return analyserReponseDetail(await callApi("aliexpress.affiliate.productdetail.get", params, recuperer));
+  } catch (err) {
+    if (err instanceof Error && /manquants dans l'environnement/.test(err.message)) return { ok: false, raison: "configuration" };
+    return { ok: false, raison: "api" };
   }
 }

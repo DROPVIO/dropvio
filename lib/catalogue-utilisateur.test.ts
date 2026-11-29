@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { migrationCatalogueAbsente, produitIdValide, produitsDejaAjoutes } from "./catalogue-utilisateur";
+import { ajouterAuCatalogue, produitIdValide, produitsDejaAjoutes } from "./catalogue-utilisateur";
 
 const lire = (chemin: string) => readFileSync(new URL(`../${chemin}`, import.meta.url), "utf8");
 
@@ -9,13 +9,6 @@ describe("catalogue personnel — règles", () => {
   it("identifiant de produit validé", () => {
     assert.equal(produitIdValide(" 1005006123456789 "), "1005006123456789");
     for (const v of [null, 42, "", "a b", "x".repeat(65), "1;drop"]) assert.equal(produitIdValide(v), null, String(v));
-  });
-
-  it("migration 072 absente reconnue (PostgreSQL et PostgREST)", () => {
-    assert.ok(migrationCatalogueAbsente({ code: "42P01" }));
-    assert.ok(migrationCatalogueAbsente({ code: "PGRST205", message: "Could not find the table 'public.catalogue_utilisateur'" }));
-    assert.ok(!migrationCatalogueAbsente({ code: "23505" }));
-    assert.ok(!migrationCatalogueAbsente(null));
   });
 
   it("produits déjà ajoutés : filtrés sur l'utilisateur, ensemble vide en cas d'erreur", async () => {
@@ -52,8 +45,8 @@ describe("catalogue personnel — routes et interface", () => {
   it("ajout : produit vérifié, plafond du plan appliqué, doublon ignoré", () => {
     const route = lire("app/api/catalogue/route.ts");
     const post = route.slice(route.indexOf("export async function POST"));
-    assert.ok(post.includes("produitIdValide(") && post.includes("dansLePlafond("));
-    assert.ok(post.includes('onConflict: "user_id,produit_id", ignoreDuplicates: true'));
+    assert.ok(post.includes("ajouterAuCatalogue(") && post.includes("lireBorneCatalogue(supabase, p)"));
+    assert.doesNotMatch(route, /migrationCatalogueAbsente|catalogue_migration_requise/);
   });
 
   it("finder : bouton « Ajouter au catalogue » → « Ajouté », état renvoyé par la route", () => {
@@ -64,7 +57,8 @@ describe("catalogue personnel — routes et interface", () => {
     for (const langue of ["fr", "en", "es", "it"]) {
       const m = JSON.parse(lire(`messages/${langue}.json`));
       assert.ok(m.dashboard.produits.cardAddCatalogue && m.dashboard.produits.cardAddedCatalogue, langue);
-      assert.ok(m.apiErrors.catalogue_migration_requise && m.apiErrors.catalogue_hors_plan, langue);
+      assert.ok(m.apiErrors.catalogue_hors_plan, langue);
+      assert.equal(m.apiErrors.catalogue_migration_requise, undefined, langue);
     }
   });
 
@@ -90,5 +84,55 @@ describe("photos d'un site : plus de limite à 3", () => {
     const route = lire("app/api/media/rattacher-site/route.ts");
     assert.doesNotMatch(route, /mediaIds\.length > /);
     assert.ok(route.includes("LOT_MEDIAS"));
+  });
+});
+
+/** Faux client Supabase : table produits en mémoire et catalogue_utilisateur avec clé primaire. */
+function fauxSupabase(produits: { id: string; commandes: number }[]) {
+  const catalogue = new Set<string>();
+  const upserts: { ligne: Record<string, string>; options: Record<string, unknown> }[] = [];
+  const client = {
+    from: (table: string) => ({
+      select: () => ({
+        eq: (_col: string, id: string) => ({
+          maybeSingle: async () => ({ data: table === "produits" ? (produits.find((p) => p.id === id) ?? null) : null, error: null }),
+        }),
+      }),
+      upsert: async (ligne: Record<string, string>, options: Record<string, unknown>) => {
+        upserts.push({ ligne, options });
+        catalogue.add(`${ligne.user_id}|${ligne.produit_id}`); // doublon : déjà présent, rien ne change
+        return { error: null };
+      },
+    }),
+  } as unknown as Parameters<typeof ajouterAuCatalogue>[0];
+  return { client, catalogue, upserts };
+}
+
+describe("catalogue personnel — ajout (bouton « Ajouter au catalogue »)", () => {
+  const sansPlafond = async () => null;
+
+  it("ajout : ligne (utilisateur, produit) écrite, réponse « ajouté »", async () => {
+    const { client, catalogue, upserts } = fauxSupabase([{ id: "1005001", commandes: 50 }]);
+    const r = await ajouterAuCatalogue(client, "u1", "agency", { produitId: "1005001" }, sansPlafond);
+    assert.deepEqual(r, { statut: 200, corps: { ajoute: true, produitId: "1005001" } });
+    assert.deepEqual([...catalogue], ["u1|1005001"]);
+    assert.deepEqual(upserts[0].options, { onConflict: "user_id,produit_id", ignoreDuplicates: true });
+  });
+
+  it("doublon ignoré : deuxième clic, toujours une seule ligne et la même réponse", async () => {
+    const { client, catalogue } = fauxSupabase([{ id: "1005001", commandes: 50 }]);
+    await ajouterAuCatalogue(client, "u1", "pro", { produitId: "1005001" }, sansPlafond);
+    const r = await ajouterAuCatalogue(client, "u1", "pro", { produitId: "1005001" }, sansPlafond);
+    assert.equal(r.statut, 200);
+    assert.equal(catalogue.size, 1);
+  });
+
+  it("produit inconnu, identifiant invalide, hors plafond du plan", async () => {
+    const { client, catalogue } = fauxSupabase([{ id: "1005001", commandes: 2 }]);
+    assert.equal((await ajouterAuCatalogue(client, "u1", "pro", { produitId: "999" }, sansPlafond)).statut, 404);
+    assert.equal((await ajouterAuCatalogue(client, "u1", "pro", { produitId: "a b" }, sansPlafond)).statut, 400);
+    const r = await ajouterAuCatalogue(client, "u1", "pro", { produitId: "1005001" }, async () => ({ commandes: 10, id: "0" }));
+    assert.equal(r.statut, 403);
+    assert.equal(catalogue.size, 0);
   });
 });

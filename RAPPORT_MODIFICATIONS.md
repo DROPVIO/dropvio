@@ -1,5 +1,16 @@
 # Rapport de modifications
 
+## 29 novembre (suite) — Import AliExpress de n'importe quel produit ; message « pas encore disponible » retiré
+
+Branche `catalogue-utilisateur-finder`. Migration 072 appliquée : le message « Le catalogue personnel n'est pas encore disponible » et sa détection sont retirés (code catalogue_migration_requise supprimé). L'ajout au catalogue est extrait dans lib/catalogue-utilisateur.ts (ajouterAuCatalogue) et testé (ajout, doublon ignoré, produit inconnu, hors plafond). Import d'un lien AliExpress (lib/import-aliexpress.ts) : produit en base réutilisé sans appel à l'API ; sinon API Affiliate (productdetail.get, EUR, français) puis enregistrement dans produits ; sinon repli manuel avec message clair.
+
+### Décisions prises seul
+- Produit récupéré par l'API enregistré dans produits (service role, insertion ignorée si l'ID existe déjà) : réutilisable sans nouvel appel, utilisable comme source_produit_id en boutique (clé étrangère) et ajoutable au catalogue personnel. Niche laissée vide (catégorie AliExpress non convertie) ; le produit apparaît dans le finder « Toutes les niches ».
+- ID déjà en base : réutilisé tel quel, sans rafraîchir (économise le quota, réponse immédiate).
+- Liens courts (a.aliexpress.com, s.click.aliexpress.com) refusés avec un message : les résoudre demanderait de suivre une redirection chez AliExpress.
+- Prix : seulement si l'API le donne en EUR (pas de conversion inventée) ; prix de vente suggéré avec les paliers du script d'import (lib/prix-suggere.ts, partagé). Note absente → vide (pas de 4,5 par défaut).
+- Limite de 30 imports par heure et par compte, pour protéger le quota d'appels partagé de l'API.
+
 ## 29 novembre — Catalogue personnel, bouton « Ajouter au catalogue », filtre de commandes retiré, photos sans limite
 
 Branche `catalogue-utilisateur-finder` (depuis `debug-perf`). Le catalogue (/produits-gagnants/catalogue, /api/catalogue, compteur du dashboard) ne liste plus la vue globale produits_dedup mais les produits ajoutés par l'utilisateur (table catalogue_utilisateur, migration **072** à appliquer). Finder : bouton « Ajouter au catalogue » → « Ajouté » (POST /api/catalogue, doublon ignoré, plafond du plan vérifié), filtre « Volume de commandes minimum » retiré. Photos d'un site : plus de plafond à 3 (client et /api/media/rattacher-site) ; seule la limite du plan (quota d'images, pauses) reste.
